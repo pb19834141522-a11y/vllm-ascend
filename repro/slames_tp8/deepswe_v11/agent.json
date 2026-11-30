@@ -1,0 +1,22 @@
+{
+  "agent": {
+    "step_limit": 500
+  },
+  "model": {
+    "model_kwargs": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 262144,
+      "seed": 0,
+      "timeout": 10800,
+      "max_retries": 0,
+      "extra_body": {
+        "reasoning_effort": "max",
+        "chat_template_kwargs": {
+          "enable_thinking": true,
+          "reasoning_effort": "max"
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,7 @@
 # 复现 DSV4.1 SLaMES 常规版性能
 
+DeepSWE v1.1 的多轮工具评测和独立 verifier 见 [DeepSWE 复现教程](REPRODUCE_DEEPSWE_V11.md)。
+
 本文提供两项配对实验的完整操作。第一项用 ShareGPT 跑十波无 profiler 的端到端性能。第二项重放第 5 波，单独采集八卡纯 decode profiling。两项均使用原始专家布局、TP8 / EP8 / DP1、DSpark 固定 7 个 draft，沿用默认生成设置，客户端请求中省略 `repetition_penalty`。打开 Skip50 时，历史常规版的 `phase=both`，涵盖 prefill 和 target decode；Draft 和共享专家照常执行。
 
 历史目标是复现同一主机、同一模型服务中的 **Baseline 对 Skip50** 差值。Baseline 也是 DSpark7，target 每层每 token 保留原生 6 条专家路由。每组逐波使用同样的提示词，两组之间保持工作进程、设备、调度和采集设置一致。

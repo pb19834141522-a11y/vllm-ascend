@@ -1,0 +1,29 @@
+{
+  "jobs_dir": "jobs",
+  "n_attempts": 1,
+  "n_concurrent_trials": 1,
+  "retry": {
+    "max_retries": 0
+  },
+  "environment": {
+    "type": "docker"
+  },
+  "agents": [
+    {
+      "name": "mini-swe-agent",
+      "model_name": "openai/dsv41-restored-slames",
+      "kwargs": {
+        "version": "2.4.6",
+        "extra_python_packages": ["litellm==1.83.0"],
+        "cost_limit": 0,
+        "model_class": "litellm",
+        "config_file": "agent.json"
+      }
+    }
+  ],
+  "datasets": [
+    {
+      "path": "upstream/deep-swe/tasks"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "python": "3.12.12",
+  "bin": "/usr/local/bin/python3.12",
+  "bin_sha256": "4dbf3143240288fb2170257ffaa7bd030cdda5d2703d1f5f30b627042267e2e3",
+  "libpython_sha256": "462316c4b741990603ea100db2b52c1370a56dfcffdf2117aa4d2849f5777b99",
+  "soabi": "cpython-312-x86_64-linux-gnu",
+  "libc": "glibc 2.36",
+  "prefix": "/usr/local",
+  "uid": 0,
+  "home": "/root"
+}

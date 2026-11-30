@@ -1,0 +1,885 @@
+diff --git a/src/pier/agents/factory.py b/src/pier/agents/factory.py
+index 665fadd..503a45d 100644
+--- a/src/pier/agents/factory.py
++++ b/src/pier/agents/factory.py
+@@ -8,0 +9 @@ from pier.agents.installed.cursor_cli import CursorCli
++from pier.agents.installed.dsh_minimal import DshMinimal
+@@ -26,0 +28 @@ class AgentFactory:
++        DshMinimal,
+diff --git a/src/pier/agents/installed/base.py b/src/pier/agents/installed/base.py
+index 16f6a84..1fd1050 100644
+--- a/src/pier/agents/installed/base.py
++++ b/src/pier/agents/installed/base.py
+@@ -17,0 +18,12 @@ from pier.utils.templating import render_prompt_template
++RUNTIME_CONSTRAINTS = (
++    "\n## Runtime constraints\n"
++    "- Work in `/app`; do not modify files under `/tests`.\n"
++    "- No network or mirror access; use only dependencies already in the image.\n"
++)
++
++
++def with_runtime_constraints(instruction: str) -> str:
++    """Append the sandbox constraints to a task instruction."""
++    return instruction.rstrip("\n") + "\n" + RUNTIME_CONSTRAINTS
++
++
+@@ -397,2 +409,3 @@ class BaseInstalledAgent(BaseAgent, ABC):
+-    def install_spec(self) -> AgentInstallSpec:
+-        """Declarative install steps executed at setup and inlined into Dockerfile builds."""
++    def install_spec(self) -> AgentInstallSpec | None:
++        """Declarative install steps executed at setup and inlined into Dockerfile
++        builds, or ``None`` for an agent already present in the environment."""
+@@ -402 +415,2 @@ class BaseInstalledAgent(BaseAgent, ABC):
+-        for step in self.install_spec().steps:
++        spec = self.install_spec()
++        for step in spec.steps if spec is not None else ():
+diff --git a/src/pier/agents/installed/mini_swe_agent.py b/src/pier/agents/installed/mini_swe_agent.py
+index 75d25b6..afc4f0d 100644
+--- a/src/pier/agents/installed/mini_swe_agent.py
++++ b/src/pier/agents/installed/mini_swe_agent.py
+@@ -1,0 +2 @@ import json
++import os
+@@ -13,0 +15 @@ from pier.agents.installed.base import (
++    with_runtime_constraints,
+@@ -603,0 +606,6 @@ class MiniSweAgent(BaseInstalledAgent):
++        if os.environ.get("DEEPSWE_AGENT_PIP_VENV") == "1":
++            return (
++                '"$HOME/.local/share/pier-mini-swe-agent/bin/python" '
++                "-c 'from importlib.metadata import version; "
++                'print("mini-swe-agent " + version("mini-swe-agent"))\''
++            )
+@@ -624,0 +633,3 @@ class MiniSweAgent(BaseInstalledAgent):
++        use_pip_venv = os.environ.get("DEEPSWE_AGENT_PIP_VENV") == "1"
++        agent_package = shlex.quote(f"mini-swe-agent{version_spec}")
++        packages = " ".join(shlex.quote(pkg) for pkg in self._install_python_packages)
+@@ -626,4 +637 @@ class MiniSweAgent(BaseInstalledAgent):
+-        if self._install_python_packages:
+-            packages = " ".join(
+-                shlex.quote(pkg) for pkg in self._install_python_packages
+-            )
++        if packages:
+@@ -646,5 +654,30 @@ class MiniSweAgent(BaseInstalledAgent):
+-        agent_run = f"""
+-set -euo pipefail
+-curl -LsSf https://astral.sh/uv/0.7.13/install.sh | sh
+-if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.bashrc" 2>/dev/null; then
+-  echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
++        if use_pip_venv or os.environ.get("DEEPSWE_AGENT_UV"):
++            root_run = (
++                "if command -v curl git gcc g++ make >/dev/null 2>&1 "
++                "&& dpkg-query -W build-essential curl git >/dev/null 2>&1; then :; "
++                f"else {root_run}; fi"
++            )
++        if use_pip_venv:
++            cached_venv = bool(os.environ.get("DEEPSWE_AGENT_VENV_IMAGE"))
++            venv_setup = "" if cached_venv else 'python3 -m venv "$venv"'
++            pip_source = "--no-index" if cached_venv else "--no-cache-dir"
++            if not cached_venv and os.environ.get("DEEPSWE_AGENT_WHEELHOUSE"):
++                pip_source = "--no-index --find-links /opt/pier-agent-wheels --no-compile"
++            install_commands = f"""
++mkdir -p "$HOME/.local/bin"
++venv="$HOME/.local/share/pier-mini-swe-agent"
++{venv_setup}
++python_bin="$venv/bin/python"
++"$python_bin" -m pip --disable-pip-version-check install {pip_source} {agent_package} {packages}
++"$python_bin" -m pip --disable-pip-version-check check
++ln -sf "$venv/bin/mini-swe-agent" "$HOME/.local/bin/mini-swe-agent"
++printf '%s\\n' 'export PATH="$HOME/.local/bin:$PATH"' > "$HOME/.local/bin/env"
++"""
++        else:
++            install_commands = f"""
++if [ -x /usr/local/bin/pier-pinned-uv ]; then
++  mkdir -p "$HOME/.local/bin"
++  ln -sf /usr/local/bin/pier-pinned-uv "$HOME/.local/bin/uv"
++  printf '%s\\n' 'export PATH="$HOME/.local/bin:$PATH"' > "$HOME/.local/bin/env"
++else
++  curl -LsSf https://astral.sh/uv/0.7.13/install.sh | sh
+@@ -653 +686 @@ source "$HOME/.local/bin/env"
+-uv tool install mini-swe-agent{version_spec}
++uv tool install {agent_package}
+@@ -656,0 +690,2 @@ python_bin="$(head -n 1 "$(command -v mini-swe-agent)" | sed 's/^#!//')"
++"""
++        refresh_cost_map = f"""
+@@ -682 +717,14 @@ PY
+-
++"""
++        if use_pip_venv and (
++            os.environ.get("DEEPSWE_AGENT_WHEELHOUSE")
++            or os.environ.get("DEEPSWE_AGENT_VENV_IMAGE")
++        ):
++            refresh_cost_map = ""
++        agent_run = f"""
++set -euo pipefail
++{install_commands}
++if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.bashrc" 2>/dev/null; then
++  echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
++fi
++source "$HOME/.local/bin/env"
++{refresh_cost_map}
+@@ -703,0 +752,2 @@ mini-swe-agent --help
++        if os.environ.get("DEEPSWE_GATEWAY_SOCKET"):
++            return allowlist_from_urls([self._get_env("OPENAI_API_BASE")])
+@@ -728 +778 @@ mini-swe-agent --help
+-            default_domains=self._DEFAULT_PROVIDER_DOMAINS.get(provider or "", []),
++            default_domains=[] if urls else self._DEFAULT_PROVIDER_DOMAINS.get(provider or "", []),
+@@ -824 +874 @@ mini-swe-agent --help
+-        augmented_instruction = instruction
++        augmented_instruction = with_runtime_constraints(instruction)
+diff --git a/src/pier/environments/agent_setup.py b/src/pier/environments/agent_setup.py
+index 6f1181b..4433166 100644
+--- a/src/pier/environments/agent_setup.py
++++ b/src/pier/environments/agent_setup.py
+@@ -3,0 +4,2 @@ import json
++import os
++import re
+@@ -5,0 +8,2 @@ import shlex
++import shutil
++import stat
+@@ -13,0 +18,2 @@ EGRESS_PROXY_PORT = 8080
++DEEPSWE_GATEWAY_TARGET = "/run/pier-inference.sock"
++DEEPSWE_RELAY_TARGET = "/run/pier-inference-relay.py"
+@@ -63,0 +70,34 @@ def write_agent_dockerfile(
++    local_uv = os.environ.get("DEEPSWE_AGENT_UV")
++    if (
++        install.agent_name == "mini-swe-agent"
++        and local_uv
++        and os.environ.get("DEEPSWE_AGENT_PIP_VENV") != "1"
++    ):
++        staged_uv = build_dir / "pier-pinned-uv"
++        shutil.copyfile(Path(local_uv).expanduser(), staged_uv)
++        staged_uv.chmod(0o755)
++        dockerfile.append("COPY pier-pinned-uv /usr/local/bin/pier-pinned-uv")
++    mini_swe_pip = (
++        install.agent_name == "mini-swe-agent"
++        and os.environ.get("DEEPSWE_AGENT_PIP_VENV") == "1"
++    )
++    venv_image = os.environ.get("DEEPSWE_AGENT_VENV_IMAGE")
++    wheelhouse = os.environ.get("DEEPSWE_AGENT_WHEELHOUSE")
++    if mini_swe_pip and venv_image:
++        if user not in (None, "root", "0") or not prebuilt_image_name:
++            raise ValueError("Cached DeepSWE venv requires a root-user prebuilt task image")
++        if not re.fullmatch(r"p00948912-[a-z0-9._-]+:[A-Za-z0-9._-]+", venv_image):
++            raise ValueError("DeepSWE venv cache must use a p00948912-prefixed local image tag")
++        venv_path = "/root/.local/share/pier-mini-swe-agent"
++        dockerfile.insert(0, f"FROM {venv_image} AS pier-agent-venv")
++        dockerfile.append(f"COPY --from=pier-agent-venv {venv_path} {venv_path}")
++    elif mini_swe_pip and wheelhouse:
++        wheel_files = sorted(Path(wheelhouse).expanduser().glob("*.whl"))
++        if not wheel_files:
++            raise ValueError("DeepSWE wheelhouse contains no wheels")
++        wheel_dir = build_dir / "pier-agent-wheels"
++        wheel_dir.mkdir(exist_ok=True)
++        for wheel in wheel_files:
++            shutil.copyfile(wheel, wheel_dir / wheel.name)
++        dockerfile.append("COPY pier-agent-wheels /opt/pier-agent-wheels")
++
+@@ -84 +124,4 @@ def proxy_environment(
+-    return {
++    local_gateway = bool(os.environ.get("DEEPSWE_GATEWAY_SOCKET"))
++    if local_gateway:
++        proxy_url = ""
++    proxy_vars = {
+@@ -91,0 +135,3 @@ def proxy_environment(
++    if local_gateway:
++        proxy_vars.update({"ALL_PROXY": "", "all_proxy": ""})
++    return proxy_vars
+@@ -150,0 +197,43 @@ def write_docker_proxy_compose(
++    socket_path = os.environ.get("DEEPSWE_GATEWAY_SOCKET")
++    if socket_path:
++        gateway_socket = Path(socket_path).resolve(strict=True)
++        if not stat.S_ISSOCK(gateway_socket.stat().st_mode):
++            raise ValueError(
++                f"DeepSWE gateway socket is not a Unix socket: {gateway_socket}"
++            )
++        relay_file = Path(__file__).with_name("local_unix_gateway.py").resolve()
++        compose = {
++            "services": {
++                "main": {
++                    "network_mode": "none",
++                    "command": ["python3", DEEPSWE_RELAY_TARGET],
++                    "volumes": [
++                        {
++                            "type": "bind",
++                            "source": str(source),
++                            "target": target,
++                            "read_only": True,
++                        }
++                        for source, target in (
++                            (gateway_socket, DEEPSWE_GATEWAY_TARGET),
++                            (relay_file, DEEPSWE_RELAY_TARGET),
++                        )
++                    ],
++                    "healthcheck": {
++                        "test": [
++                            "CMD",
++                            "python3",
++                            "-c",
++                            "import socket; socket.create_connection(('127.0.0.1', 18932), 2).close()",
++                        ],
++                        "interval": "2s",
++                        "timeout": "4s",
++                        "retries": 30,
++                    },
++                }
++            }
++        }
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps(compose, indent=2))
++        return path
++
+diff --git a/src/pier/environments/docker/__init__.py b/src/pier/environments/docker/__init__.py
+index 4bb8f11..04a8c6e 100644
+--- a/src/pier/environments/docker/__init__.py
++++ b/src/pier/environments/docker/__init__.py
+@@ -27,0 +28,3 @@ def write_resources_compose_file(
++    environment: dict[str, str] | None = None,
++    sysctls: dict[str, str] | None = None,
++    volumes: list[str] | None = None,
+@@ -49 +52,7 @@ def write_resources_compose_file(
+-    main = {"deploy": {"resources": resources}} if resources else {}
++    main: dict[str, object] = {"deploy": {"resources": resources}} if resources else {}
++    if environment:
++        main["environment"] = dict(environment)
++    if sysctls:
++        main["sysctls"] = dict(sysctls)
++    if volumes:
++        main["volumes"] = list(volumes)
+diff --git a/src/pier/environments/docker/docker.py b/src/pier/environments/docker/docker.py
+index 2ed4e92..c598e4c 100644
+--- a/src/pier/environments/docker/docker.py
++++ b/src/pier/environments/docker/docker.py
+@@ -10,0 +11 @@ from pathlib import Path
++from typing import BinaryIO
+@@ -33,0 +35,5 @@ from pier.environments.docker import (
++from pier.environments.docker.parallelism import (
++    CPU_CLAMP_PATH,
++    cpu_clamp_source,
++    parallelism_env,
++)
+@@ -71 +77 @@ def _sanitize_docker_compose_project_name(name: str) -> str:
+-    return name
++    return f"p00948912-{name}"
+@@ -104,0 +111,5 @@ class DockerEnvironment(BaseEnvironment):
++    # Docker leaves IPv6 off in the container netns, so loopback has no ::1 and
++    # suites that bind it skip where a real Linux host passes. These environments
++    # always get their own netns, which is what net.* sysctls require.
++    _LINUX_SYSCTLS = {"net.ipv6.conf.all.disable_ipv6": "0"}
++
+@@ -162,0 +174 @@ class DockerEnvironment(BaseEnvironment):
++        mounts_override: list[ServiceVolumeConfig] | None = None,
+@@ -195,0 +208,3 @@ class DockerEnvironment(BaseEnvironment):
++        # Configured mounts are additive so the default /logs binds survive and
++        # agent logs and artifacts stay host-visible. A separate verifier
++        # environment must not share those directories, so it overrides the set.
+@@ -197 +212,3 @@ class DockerEnvironment(BaseEnvironment):
+-            mounts_json if mounts_json is not None else self._default_log_mounts()
++            [*self._default_log_mounts(), *(mounts_json or [])]
++            if mounts_override is None
++            else mounts_override
+@@ -429,0 +447 @@ class DockerEnvironment(BaseEnvironment):
++        cpu_limit = self._resource_limit_value("cpu", auto_mode=ResourceMode.LIMIT)
+@@ -431,0 +450,3 @@ class DockerEnvironment(BaseEnvironment):
++            environment=parallelism_env(cpu_limit),
++            volumes=self._write_cpu_clamp(path.parent, cpu_limit),
++            sysctls=None if self._is_windows_container else self._LINUX_SYSCTLS,
+@@ -435 +456 @@ class DockerEnvironment(BaseEnvironment):
+-            cpu_limit=self._resource_limit_value("cpu", auto_mode=ResourceMode.LIMIT),
++            cpu_limit=cpu_limit,
+@@ -443,0 +465,9 @@ class DockerEnvironment(BaseEnvironment):
++    def _write_cpu_clamp(self, directory: Path, cpu_limit: int | None) -> list[str]:
++        """Mount the preload that `parallelism_env` points NODE_OPTIONS at."""
++        if not cpu_limit or self._is_windows_container:
++            return []
++        source = directory / "pier-node-cpu-clamp.js"
++        source.write_text(cpu_clamp_source(cpu_limit))
++        source.chmod(0o644)
++        return [f"{source}:{CPU_CLAMP_PATH}:ro"]
++
+@@ -473 +503,2 @@ class DockerEnvironment(BaseEnvironment):
+-        self, command: list[str], check: bool = True, timeout_sec: int | None = None
++        self, command: list[str], check: bool = True, timeout_sec: int | None = None,
++        input_file: BinaryIO | None = None,
+@@ -500 +531 @@ class DockerEnvironment(BaseEnvironment):
+-            stdin=asyncio.subprocess.DEVNULL,
++            stdin=input_file if input_file is not None else asyncio.subprocess.DEVNULL,
+diff --git a/src/pier/environments/docker/docker_unix.py b/src/pier/environments/docker/docker_unix.py
+index 4c85ce5..b746a81 100644
+--- a/src/pier/environments/docker/docker_unix.py
++++ b/src/pier/environments/docker/docker_unix.py
+@@ -4,0 +5 @@ from __future__ import annotations
++import os
+@@ -5,0 +7,2 @@ import sys
++import tarfile
++import tempfile
+@@ -19,0 +23,4 @@ class UnixOps:
++        if os.getenv("DEEPSWE_LEGACY_DOCKER_COPY") == "1":
++            target = Path(target_path)
++            await self._upload_entries([(Path(source_path), target.name)], str(target.parent))
++            return
+@@ -25,0 +33,4 @@ class UnixOps:
++        if os.getenv("DEEPSWE_LEGACY_DOCKER_COPY") == "1":
++            entries = [(path, path.name) for path in sorted(Path(source_dir).iterdir())]
++            await self._upload_entries(entries, target_dir)
++            return
+@@ -45,0 +57,13 @@ class UnixOps:
++    async def _upload_entries(self, entries: list[tuple[Path, str]], target_dir: str) -> None:
++        # Docker 18.09's archive endpoint rejects some paths under /logs.
++        # Feed the same files through exec with stdin and extract in the container.
++        with tempfile.TemporaryFile(dir=self._env.trial_paths.trial_dir) as stream:
++            with tarfile.open(fileobj=stream, mode="w") as archive:
++                for source, name in entries:
++                    archive.add(source, arcname=name)
++            stream.seek(0)
++            await self._env._run_docker_compose_command(
++                ["exec", "-T", "--user", "root", "main", "tar", "-xf", "-", "-C", target_dir],
++                input_file=stream,
++            )
++
+diff --git a/src/pier/models/agent/name.py b/src/pier/models/agent/name.py
+index d84516a..41ac147 100644
+--- a/src/pier/models/agent/name.py
++++ b/src/pier/models/agent/name.py
+@@ -10,0 +11 @@ class AgentName(str, Enum):
++    DSH_MINIMAL = "dsh-minimal"
+diff --git a/src/pier/trial/trial.py b/src/pier/trial/trial.py
+index fd5d4a2..126f0fa 100644
+--- a/src/pier/trial/trial.py
++++ b/src/pier/trial/trial.py
+@@ -405 +405 @@ class Trial:
+-            mounts_json=self._verifier_env_mounts(env_config),
++            mounts_override=self._verifier_env_mounts(env_config),
+diff --git a/src/pier/agents/installed/dsh_minimal.py b/src/pier/agents/installed/dsh_minimal.py
+new file mode 100644
+index 0000000..c84a1b1
+--- /dev/null
++++ b/src/pier/agents/installed/dsh_minimal.py
+@@ -0,0 +1,131 @@
++import shlex
++from pathlib import Path
++from typing import Any, override
++
++from pier.agents.installed.base import (
++    BaseInstalledAgent,
++    with_prompt_template,
++    with_runtime_constraints,
++)
++from pier.agents.network import allowlist_from_urls
++from pier.environments.base import BaseEnvironment
++from pier.models.agent.context import AgentContext
++from pier.models.agent.name import AgentName
++from pier.models.agent.network import NetworkAllowlist
++from pier.models.trajectories import Trajectory
++from pier.utils.trajectory_metrics import populate_context_from_final_metrics
++
++DIST = "/opt/dsh-minimal"
++DEFAULT_MODEL = "deepseek-flash"
++DEFAULT_BASE_URL = "https://api.deepseek.com"
++REASONING_EFFORTS = ("low", "high", "max")
++
++
++class DshMinimal(BaseInstalledAgent):
++    """DeepSeek Harness `sdk-minimal` profile driven through its Python SDK.
++
++    The SDK and its bundled runtime executable come from a `pip install --target`
++    tree bind-mounted read-only at ``DIST``, so no trial installs anything.
++    """
++
++    SUPPORTS_ATIF = True
++    _TRAJECTORY = "trajectory.json"
++    # The distribution mount is read-only, so the runner lands beside it.
++    _RUNNER = "/tmp/dsh-minimal-runner.py"
++
++    def __init__(
++        self, *args: Any, reasoning_effort: str = "max", **kwargs: Any
++    ) -> None:
++        if reasoning_effort not in REASONING_EFFORTS:
++            raise ValueError(
++                f"reasoning_effort must be one of {REASONING_EFFORTS}, "
++                f"got {reasoning_effort!r}"
++            )
++        self._reasoning_effort = reasoning_effort
++        kwargs["model_name"] = kwargs.get("model_name") or DEFAULT_MODEL
++        super().__init__(*args, **kwargs)
++
++    @staticmethod
++    @override
++    def name() -> str:
++        return AgentName.DSH_MINIMAL.value
++
++    @override
++    def install_spec(self) -> None:
++        """The distribution is bind-mounted, so no image layer is needed."""
++        return None
++
++    @override
++    def get_version_command(self) -> str:
++        return f"sed -n 's/^Version: //p' {DIST}/deepseek_harness_sdk-*.dist-info/METADATA"
++
++    @override
++    async def setup(self, environment: BaseEnvironment) -> None:
++        await super().setup(environment)
++        runner = Path(__file__).with_name("dsh_minimal_runner.py")
++        await environment.upload_file(runner, self._RUNNER)
++        await self.exec_as_root(environment, f"chmod a+r {self._RUNNER}")
++
++    def _base_url(self) -> str:
++        return self._get_env("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL
++
++    @override
++    def network_allowlist(self) -> NetworkAllowlist:
++        return allowlist_from_urls([self._base_url()])
++
++    @override
++    def populate_context_post_run(self, context: AgentContext) -> None:
++        path = self.logs_dir / self._TRAJECTORY
++        if not path.exists():
++            self.logger.debug("No dsh-minimal trajectory found at %s", path)
++            return
++        try:
++            trajectory = Trajectory.model_validate_json(path.read_text())
++        except (OSError, ValueError):
++            self.logger.exception("Failed to parse dsh-minimal trajectory")
++            return
++        if trajectory.final_metrics is not None:
++            populate_context_from_final_metrics(context, trajectory.final_metrics)
++        context.n_agent_steps = sum(step.source == "agent" for step in trajectory.steps)
++
++    @override
++    @with_prompt_template
++    async def run(
++        self,
++        instruction: str,
++        environment: BaseEnvironment,
++        context: AgentContext,
++    ) -> None:
++        api_key = self._get_env("DEEPSEEK_API_KEY")
++        if not api_key:
++            raise ValueError("DEEPSEEK_API_KEY environment variable must be set")
++
++        instruction = with_runtime_constraints(instruction)
++        agent_dir = environment.env_paths.agent_dir.as_posix()
++        env = self.build_process_env(
++            {
++                "DEEPSEEK_API_KEY": api_key,
++                "DEEPSEEK_BASE_URL": self._base_url(),
++                # The Node runtime reaches the model only through Pier's egress
++                # proxy, and its fetch ignores the proxy variables without this.
++                "NODE_USE_ENV_PROXY": "1",
++                "PYTHONPATH": DIST,
++                "DSH_MODEL": self._parsed_model_name,
++                "DSH_REASONING_EFFORT": self._reasoning_effort,
++                # Required, and kept off the /logs bind mount: it materializes many
++                # files the host cannot read anyway. `trajectory.json` is the record.
++                "DSH_HOME": "/tmp/dsh-home",
++                "SESSION_ID": environment.session_id,
++            }
++        )
++
++        await self.exec_as_agent(
++            environment,
++            command=(
++                f"python3 {self._RUNNER} "
++                f"--instruction {shlex.quote(instruction)} "
++                f"--trajectory-path {agent_dir}/{self._TRAJECTORY} "
++                f"2>&1 </dev/null | stdbuf -oL tee {agent_dir}/dsh-minimal.txt"
++            ),
++            env=env,
++        )
+diff --git a/src/pier/agents/installed/dsh_minimal_runner.py b/src/pier/agents/installed/dsh_minimal_runner.py
+new file mode 100644
+index 0000000..8b69d7d
+--- /dev/null
++++ b/src/pier/agents/installed/dsh_minimal_runner.py
+@@ -0,0 +1,307 @@
++"""Run the DeepSeek Harness `sdk-minimal` profile and persist its stream as ATIF v1.7."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import sys
++import traceback
++from datetime import datetime, timezone
++from importlib.metadata import PackageNotFoundError, version
++from pathlib import Path
++from typing import Any
++
++from deepseek_harness import DeepSeekHarness
++from deepseek_harness.models import Notification
++
++PROVIDER = "deepseek-official"
++
++
++def _iso(epoch_ms: Any) -> str | None:
++    if not isinstance(epoch_ms, (int, float)):
++        return None
++    return datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).isoformat()
++
++
++def _text(blocks: Any, kind: str) -> str:
++    if not isinstance(blocks, list):
++        return ""
++    return "".join(
++        str(block.get("text") or "")
++        for block in blocks
++        if isinstance(block, dict) and block.get("type") == kind
++    )
++
++
++def _flatten(blocks: Any) -> str:
++    if isinstance(blocks, str):
++        return blocks
++    if not isinstance(blocks, list):
++        return json.dumps(blocks, ensure_ascii=False)
++    return "".join(
++        str(block.get("text") or "")
++        if isinstance(block, dict) and block.get("type") == "text"
++        else json.dumps(block, ensure_ascii=False)
++        for block in blocks
++    )
++
++
++def _arguments(raw: Any) -> dict[str, Any]:
++    """ATIF wants an object; the wire carries the model's raw argument string."""
++    if isinstance(raw, dict):
++        return raw
++    if isinstance(raw, str):
++        try:
++            parsed = json.loads(raw)
++        except json.JSONDecodeError:
++            return {"_unparsed_arguments": raw}
++        return parsed if isinstance(parsed, dict) else {"_arguments": parsed}
++    return {}
++
++
++def _metrics(usage: dict[str, Any]) -> dict[str, Any]:
++    """The adapter reports disjoint counts, so the cache legs rejoin prompt tokens."""
++    cache_read = usage.get("cacheReadTokens") or 0
++    cache_write = usage.get("cacheWriteTokens") or 0
++    metrics = {
++        "prompt_tokens": (usage.get("inputTokens") or 0) + cache_read + cache_write,
++        "completion_tokens": usage.get("outputTokens") or 0,
++        "cached_tokens": cache_read,
++    }
++    if usage.get("reasoningTokens") is not None:
++        metrics["extra"] = {"reasoning_tokens": usage["reasoningTokens"]}
++    return metrics
++
++
++class Collector:
++    """Fold root-session events into one ATIF step per model call."""
++
++    def __init__(self, instruction: str, model: str, effort: str, session: str) -> None:
++        self.model = model
++        self.effort = effort
++        self.session = session
++        self.steps: list[dict[str, Any]] = [
++            {
++                "step_id": 1,
++                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
++                "source": "user",
++                "message": instruction,
++            }
++        ]
++        # (turn, step) identifies one model call; callId maps a later `tool/result`
++        # back to the step that issued it, which is never the step it arrives in.
++        self._by_call: dict[tuple[int, int], dict[str, Any]] = {}
++        self._by_call_id: dict[str, dict[str, Any]] = {}
++        self.turn_end_reasons: list[dict[str, Any]] = []
++        self.llm_retries = 0
++
++    def _step(self, turn: Any, step: Any, timestamp: str | None) -> dict[str, Any]:
++        key = (int(turn or 0), int(step or 0))
++        if key not in self._by_call:
++            created = {
++                "step_id": len(self.steps) + 1,
++                "timestamp": timestamp,
++                "source": "agent",
++                "message": "",
++                "model_name": self.model,
++                "reasoning_effort": self.effort,
++                "llm_call_count": 1,
++            }
++            self.steps.append(created)
++            self._by_call[key] = created
++        return self._by_call[key]
++
++    def _tool_call(self, step: dict[str, Any], call_id: Any, name: Any, raw: Any) -> None:
++        if not isinstance(call_id, str) or not call_id:
++            return
++        calls = step.setdefault("tool_calls", [])
++        entry = {
++            "tool_call_id": call_id,
++            "function_name": str(name),
++            "arguments": _arguments(raw),
++        }
++        for index, existing in enumerate(calls):
++            if existing["tool_call_id"] == call_id:
++                calls[index] = entry
++                break
++        else:
++            calls.append(entry)
++        self._by_call_id[call_id] = step
++
++    def record(self, event: dict[str, Any]) -> None:
++        kind = event.get("type")
++        data = event.get("data") if isinstance(event.get("data"), dict) else {}
++        timestamp = _iso(event.get("time"))
++
++        if kind == "assistant/message":
++            step = self._step(data.get("turn"), data.get("step"), timestamp)
++            message = data.get("message") if isinstance(data.get("message"), dict) else {}
++            content = message.get("content")
++            step["message"] = _text(content, "text")
++            if reasoning := _text(content, "reasoning"):
++                step["reasoning_content"] = reasoning
++            source = message.get("source")
++            if isinstance(source, dict) and isinstance(source.get("model"), str):
++                step["model_name"] = source["model"]
++            if isinstance(data.get("usage"), dict):
++                step["metrics"] = _metrics(data["usage"])
++            if data.get("interrupted"):
++                step.setdefault("extra", {})["interrupted"] = True
++            for block in content if isinstance(content, list) else []:
++                if isinstance(block, dict) and block.get("type") == "tool-call":
++                    self._tool_call(
++                        step, block.get("id"), block.get("name"), block.get("arguments")
++                    )
++        elif kind == "tool/call":
++            step = self._step(data.get("turn"), data.get("step"), timestamp)
++            self._tool_call(
++                step, data.get("callId"), data.get("name"), data.get("arguments")
++            )
++        elif kind == "tool/result":
++            self._result(data)
++        elif kind == "turn/end":
++            reason = data.get("reason")
++            self.turn_end_reasons.append(reason if isinstance(reason, dict) else {})
++        elif kind == "llm/retry":
++            self.llm_retries += 1
++
++    def _result(self, data: dict[str, Any]) -> None:
++        message = data.get("message") if isinstance(data.get("message"), dict) else {}
++        for block in message.get("content") or []:
++            if not isinstance(block, dict) or block.get("type") != "tool-result":
++                continue
++            step = self._by_call_id.get(block.get("toolCallId"))
++            if step is None:
++                continue
++            entry: dict[str, Any] = {
++                "source_call_id": block["toolCallId"],
++                "content": _flatten(block.get("content")),
++            }
++            if block.get("isError"):
++                entry["extra"] = {"is_error": True, "error": data.get("error")}
++            results = step.setdefault("observation", {"results": []})["results"]
++            for index, existing in enumerate(results):
++                if existing["source_call_id"] == entry["source_call_id"]:
++                    results[index] = entry
++                    break
++            else:
++                results.append(entry)
++
++    def trajectory(self, finish_reason: str | None, failure: str | None) -> dict[str, Any]:
++        prompt = completion = cached = peak = 0
++        for step in self.steps:
++            metrics = step.get("metrics")
++            if not isinstance(metrics, dict):
++                continue
++            prompt += metrics["prompt_tokens"]
++            completion += metrics["completion_tokens"]
++            cached += metrics["cached_tokens"]
++            peak = max(peak, metrics["prompt_tokens"])
++        extra = {
++            "finish_reason": finish_reason,
++            "turn_end_reasons": self.turn_end_reasons,
++            "llm_retry_count": self.llm_retries,
++        }
++        if failure is not None:
++            extra["failure"] = failure
++        return {
++            "schema_version": "ATIF-v1.7",
++            "session_id": self.session,
++            "agent": {"name": "dsh-minimal", "version": _version(), "model_name": self.model},
++            "steps": self.steps,
++            "final_metrics": {
++                "total_prompt_tokens": prompt,
++                "total_completion_tokens": completion,
++                "total_cached_tokens": cached,
++                "total_steps": len(self.steps),
++                # The sdk-minimal profile has no compaction, so no summary step
++                # can replace a transcript prefix.
++                "extra": {"peak_context_tokens": peak, "summarization_count": 0},
++            },
++            "extra": extra,
++        }
++
++
++def _version() -> str:
++    try:
++        return version("deepseek-harness-sdk")
++    except PackageNotFoundError:
++        return "unknown"
++
++
++def _write(path: Path, value: Any) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    temporary = path.with_suffix(f"{path.suffix}.tmp")
++    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
++    temporary.replace(path)
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--instruction", required=True)
++    parser.add_argument("--trajectory-path", required=True)
++    args = parser.parse_args()
++
++    # Task images can leave the agent user on a 077 umask; the session log and
++    # trajectory have to stay readable to the host user that collects /logs.
++    os.umask(0o022)
++
++    model = os.environ["DSH_MODEL"]
++    effort = os.environ.get("DSH_REASONING_EFFORT", "max")
++    session = os.environ.get("SESSION_ID") or "pier-session"
++    path = Path(args.trajectory_path)
++    collector = Collector(args.instruction, model, effort, session)
++    state: dict[str, Any] = {"finish_reason": None, "failure": None}
++
++    def checkpoint() -> None:
++        _write(path, collector.trajectory(state["finish_reason"], state["failure"]))
++
++    def on_notification(notification: Notification) -> None:
++        payload = notification.payload
++        event = payload.get("event") if isinstance(payload, dict) else None
++        if (
++            notification.method != "session.event"
++            or not isinstance(event, dict)
++            # Token deltas repeat what their `assistant/message` already carries.
++            or event.get("type") == "assistant/chunk"
++            or payload.get("sessionId") != session
++        ):
++            return
++        collector.record(event)
++        checkpoint()
++
++    checkpoint()
++    print(f"dsh-minimal: model={model} effort={effort} session={session}")
++    try:
++        with DeepSeekHarness(
++            profile="sdk-minimal",
++            provider=PROVIDER,
++            model=model,
++            reasoning_effort=effort,
++            cwd=os.getcwd(),
++            dsh_home=os.environ["DSH_HOME"],
++        ) as harness:
++            result = harness.run(
++                args.instruction, session_id=session, on_notification=on_notification
++            )
++        state["finish_reason"] = result.finish_reason
++        print(f"dsh-minimal: finish_reason={result.finish_reason}")
++        print(f"dsh-minimal: final_response={result.final_response}")
++    except Exception as error:  # noqa: BLE001 - the trajectory must survive any failure
++        state["failure"] = f"{type(error).__name__}: {error}"
++        traceback.print_exc()
++    finally:
++        checkpoint()
++
++    # `max-tokens` is a bounded model outcome the verifier can still grade; anything
++    # else non-terminal means the harness never produced a usable turn.
++    if state["failure"] is not None or state["finish_reason"] not in (
++        "completed",
++        "max-tokens",
++    ):
++        sys.exit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/pier/environments/docker/parallelism.py b/src/pier/environments/docker/parallelism.py
+new file mode 100644
+index 0000000..b21ae7c
+--- /dev/null
++++ b/src/pier/environments/docker/parallelism.py
+@@ -0,0 +1,34 @@
++"""Tell test runners how many CPUs the container actually gets.
++
++Docker's ``--cpus`` is a bandwidth quota, so ``nproc`` still reports every host
++core and runner worker pools oversubscribe the container.
++"""
++
++from __future__ import annotations
++
++CPU_CLAMP_PATH = "/opt/pier-node-cpu-clamp.js"
++
++
++def cpu_clamp_source(cpus: int) -> str:
++    """A ``node --require`` preload; the Node runners take no cap from the environment."""
++    return (
++        "const os = require('node:os')\n"
++        f"const limit = {cpus}\n"
++        "const cpus = os.cpus\n"
++        "os.cpus = () => cpus.call(os).slice(0, limit)\n"
++        "os.availableParallelism = () => limit\n"
++    )
++
++
++def parallelism_env(cpus: int | None) -> dict[str, str]:
++    """Worker-count caps for the test runners, derived from the CPU limit."""
++    if not cpus or cpus < 1:
++        return {}
++    n = str(cpus)
++    return {
++        "GOMAXPROCS": n,
++        "CARGO_BUILD_JOBS": n,
++        "NEXTEST_TEST_THREADS": n,
++        "PYTEST_XDIST_AUTO_NUM_WORKERS": n,
++        "NODE_OPTIONS": f"--require {CPU_CLAMP_PATH}",
++    }
+diff --git a/src/pier/environments/local_unix_gateway.py b/src/pier/environments/local_unix_gateway.py
+new file mode 100644
+index 0000000..33162b1
+--- /dev/null
++++ b/src/pier/environments/local_unix_gateway.py
+@@ -0,0 +1,39 @@
++"""Forward loopback connections in an isolated task to its inference socket."""
++
++import selectors
++import signal
++import socket
++import socketserver
++
++
++class InferenceRelay(socketserver.BaseRequestHandler):
++    def handle(self) -> None:
++        with socket.socket(socket.AF_UNIX) as upstream:
++            upstream.connect("/run/pier-inference.sock")
++            with selectors.DefaultSelector() as selector:
++                selector.register(self.request, selectors.EVENT_READ, upstream)
++                selector.register(upstream, selectors.EVENT_READ, self.request)
++                while selector.get_map():
++                    for key, _ in selector.select():
++                        peer = key.data
++                        chunk = key.fileobj.recv(65536)
++                        if chunk:
++                            peer.sendall(chunk)
++                        else:
++                            selector.unregister(key.fileobj)
++                            peer.shutdown(socket.SHUT_WR)
++
++
++class LoopbackServer(socketserver.ThreadingTCPServer):
++    daemon_threads = True
++    allow_reuse_address = True
++
++
++def exit_on_signal(_signum: int, _frame: object) -> None:
++    raise SystemExit(0)
++
++
++if __name__ == "__main__":
++    signal.signal(signal.SIGTERM, exit_on_signal)
++    with LoopbackServer(("127.0.0.1", 18932), InferenceRelay) as server:
++        server.serve_forever()

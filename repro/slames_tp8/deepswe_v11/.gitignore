@@ -1,0 +1,7 @@
+/.venv/
+/attempts/
+/bootstrap/
+/gateway/
+/jobs/
+/model/provenance/
+/upstream/
