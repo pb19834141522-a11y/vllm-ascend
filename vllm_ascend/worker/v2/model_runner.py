@@ -18,6 +18,7 @@
 #
 
 import inspect
+import os
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
@@ -314,9 +315,17 @@ class NPUModelRunner(GPUModelRunner):
         return AscendPCPManager
 
     def load_model(self, load_dummy_weights: bool = False, *args, **kwargs) -> None:
+        if os.environ.get("SLAMES_DIAGNOSTIC_DETERMINISM") == "1":
+            torch.use_deterministic_algorithms(True)
         aux_layers = get_pd_dspark_aux_layer_ids(self.vllm_config)
         super().load_model(load_dummy_weights, *args, **kwargs)
         self.pd_dspark_aux_layer_ids = aux_layers
+        self._slames_online = None
+        slames_config = (self.vllm_config.additional_config or {}).get("slames_config", {})
+        if slames_config:
+            from slames_baseline.online import install
+
+            self._slames_online = install(self, slames_config)
         # In cudagraph modes the dumper must be started before graph capture so
         # that aclgraph capture/replay is instrumented (v1 parity: v1 starts
         # the dumper at the end of load_model).
@@ -650,6 +659,14 @@ class NPUModelRunner(GPUModelRunner):
         randomize_inputs: bool = False,
     ):
         self._cpp_execution_time_ms = None
+        slames_online = getattr(self, "_slames_online", None)
+        if slames_online is not None and (dummy_run or is_profile):
+            slames_online.clear()
+        slames_collector = getattr(self, "_slames_baseline", None)
+        if slames_collector is not None:
+            slames_collector.execution_start(
+                not dummy_run and not is_profile and scheduler_output.total_num_scheduled_tokens > 0
+            )
         spec_k_state = getattr(self, "_spec_k_state", None)
         budgets = None
         if spec_k_state is not None:
@@ -703,9 +720,17 @@ class NPUModelRunner(GPUModelRunner):
                 )
                 forward_failed = False
             finally:
+                if slames_collector is not None and forward_failed:
+                    slames_collector.fail("Target forward raised; see worker traceback")
                 finish_execution = getattr(self.model_state, "finish_execution", None)
                 if finish_execution is not None:
                     finish_execution(failed=forward_failed)
+        if slames_collector is not None and slames_collector.active:
+            try:
+                slames_collector.finish(self.execute_model_state.hidden_states, self.model.compute_logits)
+            except Exception as error:
+                slames_collector.fail(f"Capture finalization failed: {error}")
+                raise
         if (
             spec_k_state is not None
             and spec_k_state.stats is not None
@@ -814,8 +839,12 @@ class NPUModelRunner(GPUModelRunner):
                 and select_moe_comm_method(mc2_tokens_capacity, self.vllm_config)
                 in {MoECommType.MC2, MoECommType.FUSED_MC2}
             ):
-                # Use a call-scoped bypass because skip_compiled would require runner-specific ForwardContext plumbing.
-                with disable_compilation(self.get_model()):
+                # Multimodal wrappers can retain the compiled backbone under
+                # language_model.model. Bypass it for this reserve pass only.
+                target = self.get_model()
+                language_model = getattr(target, "language_model", target)
+                logger.info("Reserving MC2 buffers with a %d-row dummy batch", mc2_tokens_capacity)
+                with disable_compilation(language_model):
                     self._dummy_run(
                         mc2_tokens_capacity,
                         skip_attn=True,
@@ -823,6 +852,9 @@ class NPUModelRunner(GPUModelRunner):
                         is_profile=True,
                         **profile_kwargs,
                     )
+                torch.npu.synchronize()
+                logger.info("MC2 buffer reservation finished")
+            logger.info("Profiling model memory with a %d-slot batch", profile_max_num_tokens)
             self.max_num_tokens: int = profile_max_num_tokens
             try:
                 super().profile_run(**profile_kwargs)
@@ -897,6 +929,11 @@ class NPUModelRunner(GPUModelRunner):
             graph_num_reqs = global_graph_num_reqs
             num_tokens_after_padding = global_graph_num_reqs * batch_desc.uniform_token_count
         assert num_tokens > 0
+        # Match upstream real-batch preparation. Profiling/dummy execution can
+        # leave this persistent buffer set to True; real rows must be refreshed
+        # even in eager mode before passing the mask into the model context.
+        self.input_buffers.is_padding[:num_tokens].fill_(False)
+        self.input_buffers.is_padding[num_tokens:num_tokens_after_padding].fill_(True)
 
         req_ids = batch_req_state.req_ids
 
@@ -1158,7 +1195,14 @@ class NPUModelRunner(GPUModelRunner):
     ) -> AscendInputBatch:
         # vLLM #56456 added num_active_loras to prepare_inputs on main; it
         # only feeds FastPrefillHelper, which this Ascend path does not use.
-        return self._prepare_inputs_impl(scheduler_output, batch_req_state, batch_desc)
+        input_batch = self._prepare_inputs_impl(scheduler_output, batch_req_state, batch_desc)
+        slames_online = getattr(self, "_slames_online", None)
+        if slames_online is not None:
+            slames_online.prepare(input_batch)
+        slames_collector = getattr(self, "_slames_baseline", None)
+        if slames_collector is not None:
+            slames_collector.begin_batch(input_batch)
+        return input_batch
 
     def prepare_dummy_attn(
         self, input_batch: AscendInputBatch, valid_state_slots: bool = False

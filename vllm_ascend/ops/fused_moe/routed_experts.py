@@ -616,6 +616,13 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
     def ascend_expert_map(self, expert_map: torch.Tensor | None) -> None:
         object.__setattr__(self, "_ascend_expert_map", expert_map)
 
+    def _map_global_expert_id_to_local_expert_id(self, expert_id: int) -> int:
+        # Only checkpoint reads use the logical-to-local expert ownership.
+        placement = getattr(self, "_slames_checkpoint_expert_map", None)
+        if placement is not None:
+            return placement[expert_id]
+        return super()._map_global_expert_id_to_local_expert_id(expert_id)
+
     def update_expert_map(self, new_expert_map: torch.Tensor | None = None) -> None:
         """Update the upstream map or preserve the legacy Ascend update API."""
         if new_expert_map is None:
@@ -758,6 +765,16 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
             enable_force_load_balance=enable_force_load_balance,
             input_ids=input_ids,
         )
+        # Opt-in offline baseline capture. The observer clones borrowed buffers
+        # and never changes IDs, weights, dispatch, or the model output.
+        slames_observer = getattr(self, "_slames_route_observer", None)
+        if slames_observer is not None:
+            slames_observer(self, topk_weights, topk_ids, mc2_mask, moe_comm_method)
+        # Route selection, SLaMES and the observer use logical IDs. Native
+        # dispatch uses physical IDs, including the unchanged reserved bucket.
+        placement = getattr(self, "_slames_logical_to_physical", None)
+        if placement is not None:
+            topk_ids = placement[topk_ids]
         self.ascend_pertoken_scale = pertoken_scale
         self.ascend_mc2_mask = mc2_mask
         try:

@@ -632,6 +632,11 @@ class AscendConfig:
     rejection_sampler_config: RejectionSamplerConfig = dataclasses.field(default_factory=RejectionSamplerConfig)
     rl_config: RlConfig = dataclasses.field(default_factory=RlConfig)
     spec_k_config: SpecKConfig = dataclasses.field(default_factory=SpecKConfig)
+    # Isolated text-calibration experiment. Parsed strictly by its installer.
+    slames_config: dict[str, Any] = dataclasses.field(default_factory=dict)
+    # Read-only before/after route-load observations for the frozen experiment.
+    slames_load_config: dict[str, Any] = dataclasses.field(default_factory=dict)
+    slames_replay_config: dict[str, Any] = dataclasses.field(default_factory=dict)
 
     # ---- sub-configs declared later in this module ----
     # Lambdas defer class lookup until construction, after module initialization.

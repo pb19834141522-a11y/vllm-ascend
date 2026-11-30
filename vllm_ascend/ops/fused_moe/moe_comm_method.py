@@ -588,6 +588,14 @@ class FusedMC2CommImpl(MoECommMethod):
                 )
 
                 out = torch.empty_like(fused_experts_input.hidden_states)
+                replay = getattr(fused_experts_input.layer, "_slames_fused_replay", None)
+                expert_counts = getattr(
+                    fused_experts_input.layer,
+                    "_slames_native_expert_counts",
+                    self.expert_token_nums,
+                )
+                if replay is not None:
+                    replay.snapshot_input(fused_experts_input)
                 torch.ops._C_ascend.dispatch_ffn_combine(  # type: ignore
                     x=fused_experts_input.hidden_states,
                     weight1=weights.w1,
@@ -604,9 +612,11 @@ class FusedMC2CommImpl(MoECommMethod):
                     world_size=self.token_dispatcher.ep_world_size,
                     x_active_mask=fused_experts_input.routing.mc2_mask,
                     out=out,
-                    expert_token_nums=self.expert_token_nums,
+                    expert_token_nums=expert_counts,
                 )
-                expert_tokens = self.expert_token_nums
+                if replay is not None:
+                    replay.snapshot_output(out, expert_counts)
+                expert_tokens = expert_counts
         else:
             raise ValueError(f"Wrong value of {self.enable_fused_mc2=}")
         return FusedExpertsResult(

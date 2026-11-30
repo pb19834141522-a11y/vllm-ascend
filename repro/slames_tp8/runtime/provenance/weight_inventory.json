@@ -1,0 +1,458 @@
+{
+  "index_sha256": "8087bf69c29ef08edaede0a326e8cd7e9bd04c137ba3ef908d8b8fe159c8c197",
+  "referenced_files": {
+    "engram_extra.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/engram_extra.safetensors",
+      "bytes": 629310402,
+      "mtime_ns": 1792565410877694140
+    },
+    "layers_14_engram_embed.scale.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/engram_int8/layers_14_engram_embed.scale.safetensors",
+      "bytes": 12288533936,
+      "mtime_ns": 1792566424741694140
+    },
+    "layers_14_engram_embed.weight.safetensors": {
+      "resolved": "/tmp/p00948912-dsv41-1017-runtime-20261021T081310Z/engram_int8/layers_14_engram_embed.weight.safetensors",
+      "bytes": 98308270704,
+      "mtime_ns": 1793175995877245170
+    },
+    "layers_1_engram_embed.scale.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/engram_int8/layers_1_engram_embed.scale.safetensors",
+      "bytes": 12288197488,
+      "mtime_ns": 1792566003785694140
+    },
+    "layers_1_engram_embed.weight.safetensors": {
+      "resolved": "/tmp/p00948912-dsv41-1017-runtime-20261021T081310Z/engram_int8/layers_1_engram_embed.weight.safetensors",
+      "bytes": 98305579120,
+      "mtime_ns": 1793175995805245170
+    },
+    "mtpq-00001-of-00004.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/mtpq-00001-of-00004.safetensors",
+      "bytes": 3218027560,
+      "mtime_ns": 1792566850353694140
+    },
+    "mtpq-00002-of-00004.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/mtpq-00002-of-00004.safetensors",
+      "bytes": 3221076248,
+      "mtime_ns": 1792567022053694140
+    },
+    "mtpq-00003-of-00004.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/mtpq-00003-of-00004.safetensors",
+      "bytes": 2861865224,
+      "mtime_ns": 1792567191617694140
+    },
+    "mtpq-00004-of-00004.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/mtpq-00004-of-00004.safetensors",
+      "bytes": 1323827336,
+      "mtime_ns": 1792567021917694140
+    },
+    "quant_model_weights-00001-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00001-of-00080.safetensors",
+      "bytes": 4294223304,
+      "mtime_ns": 1792567261641694140
+    },
+    "quant_model_weights-00002-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00002-of-00080.safetensors",
+      "bytes": 4291179392,
+      "mtime_ns": 1792567265369694140
+    },
+    "quant_model_weights-00003-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00003-of-00080.safetensors",
+      "bytes": 4294216064,
+      "mtime_ns": 1792567573801694140
+    },
+    "quant_model_weights-00004-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00004-of-00080.safetensors",
+      "bytes": 4294679192,
+      "mtime_ns": 1792567573733694140
+    },
+    "quant_model_weights-00005-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00005-of-00080.safetensors",
+      "bytes": 1547705144,
+      "mtime_ns": 1792567221973694140
+    },
+    "quant_model_weights-00006-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00006-of-00080.safetensors",
+      "bytes": 4292253984,
+      "mtime_ns": 1792567679641694140
+    },
+    "quant_model_weights-00007-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00007-of-00080.safetensors",
+      "bytes": 4264378072,
+      "mtime_ns": 1792567502561694140
+    },
+    "quant_model_weights-00008-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00008-of-00080.safetensors",
+      "bytes": 4292172376,
+      "mtime_ns": 1792567494981694140
+    },
+    "quant_model_weights-00009-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00009-of-00080.safetensors",
+      "bytes": 4294565096,
+      "mtime_ns": 1792567522941694140
+    },
+    "quant_model_weights-00010-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00010-of-00080.safetensors",
+      "bytes": 1299053440,
+      "mtime_ns": 1792567401117694140
+    },
+    "quant_model_weights-00011-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00011-of-00080.safetensors",
+      "bytes": 4292778616,
+      "mtime_ns": 1792567654893694140
+    },
+    "quant_model_weights-00012-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00012-of-00080.safetensors",
+      "bytes": 4291873800,
+      "mtime_ns": 1792567681113694140
+    },
+    "quant_model_weights-00013-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00013-of-00080.safetensors",
+      "bytes": 4294377952,
+      "mtime_ns": 1792567769393694140
+    },
+    "quant_model_weights-00014-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00014-of-00080.safetensors",
+      "bytes": 4291820368,
+      "mtime_ns": 1792567776845694140
+    },
+    "quant_model_weights-00015-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00015-of-00080.safetensors",
+      "bytes": 790585496,
+      "mtime_ns": 1792567569825694140
+    },
+    "quant_model_weights-00016-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00016-of-00080.safetensors",
+      "bytes": 4290523640,
+      "mtime_ns": 1792567830225694140
+    },
+    "quant_model_weights-00017-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00017-of-00080.safetensors",
+      "bytes": 4292400216,
+      "mtime_ns": 1792568063373694140
+    },
+    "quant_model_weights-00018-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00018-of-00080.safetensors",
+      "bytes": 4293623448,
+      "mtime_ns": 1792567840861694140
+    },
+    "quant_model_weights-00019-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00019-of-00080.safetensors",
+      "bytes": 4292143648,
+      "mtime_ns": 1792567911277694140
+    },
+    "quant_model_weights-00020-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00020-of-00080.safetensors",
+      "bytes": 785049736,
+      "mtime_ns": 1792567735445694140
+    },
+    "quant_model_weights-00021-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00021-of-00080.safetensors",
+      "bytes": 4292205944,
+      "mtime_ns": 1792568179869694140
+    },
+    "quant_model_weights-00022-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00022-of-00080.safetensors",
+      "bytes": 4292343584,
+      "mtime_ns": 1792568025993694140
+    },
+    "quant_model_weights-00023-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00023-of-00080.safetensors",
+      "bytes": 4292892064,
+      "mtime_ns": 1792568045173694140
+    },
+    "quant_model_weights-00024-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00024-of-00080.safetensors",
+      "bytes": 4291051912,
+      "mtime_ns": 1792568062609694140
+    },
+    "quant_model_weights-00025-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00025-of-00080.safetensors",
+      "bytes": 821325408,
+      "mtime_ns": 1792567881877694140
+    },
+    "quant_model_weights-00026-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00026-of-00080.safetensors",
+      "bytes": 4294975168,
+      "mtime_ns": 1792568108901694140
+    },
+    "quant_model_weights-00027-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00027-of-00080.safetensors",
+      "bytes": 4289384248,
+      "mtime_ns": 1792568144741694140
+    },
+    "quant_model_weights-00028-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00028-of-00080.safetensors",
+      "bytes": 4292018472,
+      "mtime_ns": 1792568166929694140
+    },
+    "quant_model_weights-00029-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00029-of-00080.safetensors",
+      "bytes": 4233082544,
+      "mtime_ns": 1792568318809694140
+    },
+    "quant_model_weights-00030-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00030-of-00080.safetensors",
+      "bytes": 959238696,
+      "mtime_ns": 1792568110193694140
+    },
+    "quant_model_weights-00031-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00031-of-00080.safetensors",
+      "bytes": 4294206040,
+      "mtime_ns": 1792568571405694140
+    },
+    "quant_model_weights-00032-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00032-of-00080.safetensors",
+      "bytes": 4291692240,
+      "mtime_ns": 1792568346977694140
+    },
+    "quant_model_weights-00033-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00033-of-00080.safetensors",
+      "bytes": 4294799072,
+      "mtime_ns": 1792568383301694140
+    },
+    "quant_model_weights-00034-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00034-of-00080.safetensors",
+      "bytes": 4221941096,
+      "mtime_ns": 1792568366133694140
+    },
+    "quant_model_weights-00035-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00035-of-00080.safetensors",
+      "bytes": 2289293392,
+      "mtime_ns": 1792568289069694140
+    },
+    "quant_model_weights-00036-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00036-of-00080.safetensors",
+      "bytes": 4294810320,
+      "mtime_ns": 1792568433473694140
+    },
+    "quant_model_weights-00037-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00037-of-00080.safetensors",
+      "bytes": 4292521048,
+      "mtime_ns": 1792568698277694140
+    },
+    "quant_model_weights-00038-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00038-of-00080.safetensors",
+      "bytes": 4294578176,
+      "mtime_ns": 1792568568085694140
+    },
+    "quant_model_weights-00039-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00039-of-00080.safetensors",
+      "bytes": 4295065144,
+      "mtime_ns": 1792568625217694140
+    },
+    "quant_model_weights-00040-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00040-of-00080.safetensors",
+      "bytes": 755668192,
+      "mtime_ns": 1792568399637694140
+    },
+    "quant_model_weights-00041-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00041-of-00080.safetensors",
+      "bytes": 4293770544,
+      "mtime_ns": 1792568643629694140
+    },
+    "quant_model_weights-00042-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00042-of-00080.safetensors",
+      "bytes": 4294410728,
+      "mtime_ns": 1792568683109694140
+    },
+    "quant_model_weights-00043-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00043-of-00080.safetensors",
+      "bytes": 4290512680,
+      "mtime_ns": 1792568696197694140
+    },
+    "quant_model_weights-00044-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00044-of-00080.safetensors",
+      "bytes": 4293641664,
+      "mtime_ns": 1792568710325694140
+    },
+    "quant_model_weights-00045-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00045-of-00080.safetensors",
+      "bytes": 3281855688,
+      "mtime_ns": 1792568773585694140
+    },
+    "quant_model_weights-00046-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00046-of-00080.safetensors",
+      "bytes": 4290833616,
+      "mtime_ns": 1792569076245694140
+    },
+    "quant_model_weights-00047-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00047-of-00080.safetensors",
+      "bytes": 4292624048,
+      "mtime_ns": 1792568923865694140
+    },
+    "quant_model_weights-00048-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00048-of-00080.safetensors",
+      "bytes": 4294637904,
+      "mtime_ns": 1792568919349694140
+    },
+    "quant_model_weights-00049-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00049-of-00080.safetensors",
+      "bytes": 4292274632,
+      "mtime_ns": 1792569095257694140
+    },
+    "quant_model_weights-00050-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00050-of-00080.safetensors",
+      "bytes": 836144976,
+      "mtime_ns": 1792568802141694140
+    },
+    "quant_model_weights-00051-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00051-of-00080.safetensors",
+      "bytes": 4289387008,
+      "mtime_ns": 1792568992929694140
+    },
+    "quant_model_weights-00052-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00052-of-00080.safetensors",
+      "bytes": 4290229256,
+      "mtime_ns": 1792568980945694140
+    },
+    "quant_model_weights-00053-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00053-of-00080.safetensors",
+      "bytes": 4295269568,
+      "mtime_ns": 1792569050477694140
+    },
+    "quant_model_weights-00054-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00054-of-00080.safetensors",
+      "bytes": 4291446184,
+      "mtime_ns": 1792569282765694140
+    },
+    "quant_model_weights-00055-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00055-of-00080.safetensors",
+      "bytes": 535341104,
+      "mtime_ns": 1792568955965694140
+    },
+    "quant_model_weights-00056-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00056-of-00080.safetensors",
+      "bytes": 4294735256,
+      "mtime_ns": 1792569258893694140
+    },
+    "quant_model_weights-00057-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00057-of-00080.safetensors",
+      "bytes": 4292012936,
+      "mtime_ns": 1792569197393694140
+    },
+    "quant_model_weights-00058-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00058-of-00080.safetensors",
+      "bytes": 4295065000,
+      "mtime_ns": 1792569221129694140
+    },
+    "quant_model_weights-00059-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00059-of-00080.safetensors",
+      "bytes": 4294498744,
+      "mtime_ns": 1792569252845694140
+    },
+    "quant_model_weights-00060-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00060-of-00080.safetensors",
+      "bytes": 911925424,
+      "mtime_ns": 1792569103165694140
+    },
+    "quant_model_weights-00061-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00061-of-00080.safetensors",
+      "bytes": 4295170032,
+      "mtime_ns": 1792569521929694140
+    },
+    "quant_model_weights-00062-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00062-of-00080.safetensors",
+      "bytes": 4293235352,
+      "mtime_ns": 1792569649013694140
+    },
+    "quant_model_weights-00063-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00063-of-00080.safetensors",
+      "bytes": 4293979376,
+      "mtime_ns": 1792569342565694140
+    },
+    "quant_model_weights-00064-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00064-of-00080.safetensors",
+      "bytes": 4291264136,
+      "mtime_ns": 1792569443369694140
+    },
+    "quant_model_weights-00065-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00065-of-00080.safetensors",
+      "bytes": 737013784,
+      "mtime_ns": 1792569265037694140
+    },
+    "quant_model_weights-00066-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00066-of-00080.safetensors",
+      "bytes": 4292977168,
+      "mtime_ns": 1792569509601694140
+    },
+    "quant_model_weights-00067-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00067-of-00080.safetensors",
+      "bytes": 4293959568,
+      "mtime_ns": 1792569528993694140
+    },
+    "quant_model_weights-00068-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00068-of-00080.safetensors",
+      "bytes": 4294665952,
+      "mtime_ns": 1792569497097694140
+    },
+    "quant_model_weights-00069-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00069-of-00080.safetensors",
+      "bytes": 4294797096,
+      "mtime_ns": 1792569765329694140
+    },
+    "quant_model_weights-00070-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00070-of-00080.safetensors",
+      "bytes": 736691024,
+      "mtime_ns": 1792569383185694140
+    },
+    "quant_model_weights-00071-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00071-of-00080.safetensors",
+      "bytes": 4292364336,
+      "mtime_ns": 1792569676433694140
+    },
+    "quant_model_weights-00072-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00072-of-00080.safetensors",
+      "bytes": 4293299608,
+      "mtime_ns": 1792569737349694140
+    },
+    "quant_model_weights-00073-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00073-of-00080.safetensors",
+      "bytes": 4293400664,
+      "mtime_ns": 1792569772157694140
+    },
+    "quant_model_weights-00074-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00074-of-00080.safetensors",
+      "bytes": 4291254696,
+      "mtime_ns": 1792569796957694140
+    },
+    "quant_model_weights-00075-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00075-of-00080.safetensors",
+      "bytes": 857565448,
+      "mtime_ns": 1792569653681694140
+    },
+    "quant_model_weights-00076-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00076-of-00080.safetensors",
+      "bytes": 4292109808,
+      "mtime_ns": 1792569816937694140
+    },
+    "quant_model_weights-00077-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00077-of-00080.safetensors",
+      "bytes": 4293249208,
+      "mtime_ns": 1792569881357694140
+    },
+    "quant_model_weights-00078-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00078-of-00080.safetensors",
+      "bytes": 4293586352,
+      "mtime_ns": 1792569978101694140
+    },
+    "quant_model_weights-00079-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00079-of-00080.safetensors",
+      "bytes": 4294120088,
+      "mtime_ns": 1792569891509694140
+    },
+    "quant_model_weights-00080-of-00080.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/quant_model_weights-00080-of-00080.safetensors",
+      "bytes": 501077072,
+      "mtime_ns": 1792569765765694140
+    },
+    "vision-00001-of-00001.safetensors": {
+      "resolved": "/home/models/DeepSeek-V4.1-Flash-1017-w4a8-Ascend/vision-00001-of-00001.safetensors",
+      "bytes": 970564624,
+      "mtime_ns": 1792569818141694140
+    }
+  },
+  "fingerprint": "98b360c75466596b4f108f9a4c653d16f876770121ebe6b93392d2b252461892",
+  "scope": "manifest content + file metadata; tensor contents not read",
+  "reuses_existing_int8_engram": true
+}

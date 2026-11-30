@@ -261,6 +261,10 @@ class DeepseekV41MoE(nn.Module):
             n_shared_experts=config.n_shared_experts if self.is_fusion_moe_shared_experts_enabled else 0,
             hash_indices_table=self.gate.tid2eid,
         )
+        if not is_draft_layer:
+            from slames_baseline.static_placement import configure_target_moe
+
+            configure_target_moe(self, layer_idx, get_current_vllm_config())
 
     def forward(
         self,

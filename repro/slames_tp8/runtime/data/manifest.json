@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "source": "/home/p00948912/vllm_profile/dsv41_v2_gsm8k_remaining919_0shot_pair_20261023_061620/dataset/gsm8k/train.jsonl",
+  "source_sha256": "17f347dc51477c50d4efb83959dbb7c56297aba886e5544ee2aaed3024813465",
+  "source_rows": 7473,
+  "seed": 0,
+  "max_tokens": 2048,
+  "truncation": false,
+  "reasoning_effort": "none",
+  "prompt_template": "Answer the following question.The last line of the response should follow this format: \"answer:$ANSWER\" (without quotes), where ANSWER is a number. Let's think step by step.\n\nQuestion: {question}",
+  "normalization": "remove calculator annotations; #### -> answer:",
+  "rejected_before_selection_completed": 0,
+  "files": {
+    "calibration": {
+      "path": "/home/p00948912/topkv2_test/slames_text_v1/data/calibration.jsonl",
+      "sha256": "929181e7fa7f14106e7b006b281e8af140088ba3b396c90ab70729432927876b"
+    },
+    "validation": {
+      "path": "/home/p00948912/topkv2_test/slames_text_v1/data/validation.jsonl",
+      "sha256": "c6aab457c63a8044c5cb8918df998e14a4de9fcf67f4960bb5547500a69de13a"
+    },
+    "warmup": {
+      "path": "/home/p00948912/topkv2_test/slames_text_v1/data/warmup.jsonl",
+      "sha256": "e01b9d0bcfeb9865c857421ea3bfbc05f08b49de069b2cfeecd2e897758cd7ac"
+    }
+  },
+  "lengths": {
+    "calibration": {
+      "samples": 100,
+      "prompt_tokens": 10125,
+      "answer_tokens_including_eos": 8385,
+      "max_sequence_tokens": 354,
+      "min_sequence_tokens": 105
+    },
+    "validation": {
+      "samples": 100,
+      "prompt_tokens": 9793,
+      "answer_tokens_including_eos": 7949,
+      "max_sequence_tokens": 352,
+      "min_sequence_tokens": 105
+    },
+    "warmup": {
+      "samples": 8,
+      "prompt_tokens": 778,
+      "answer_tokens_including_eos": 685,
+      "max_sequence_tokens": 278,
+      "min_sequence_tokens": 127
+    }
+  },
+  "smoke_sample_ids": [
+    "gsm8k_train_04530",
+    "gsm8k_train_06017",
+    "gsm8k_train_04120",
+    "gsm8k_train_03208",
+    "gsm8k_train_02585",
+    "gsm8k_train_03335",
+    "gsm8k_train_06924",
+    "gsm8k_train_03843"
+  ],
+  "question_overlap": false,
+  "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+  "formatter_sha256": "477f22ac250b43c12bd19bb3c93f934d6637b06410b8cb7ccba0862d1049dee8",
+  "model_config_sha256": "f796648afd448324b203d8990d5bcf3132322822a08340ae00be65ec8213f91b"
+}
