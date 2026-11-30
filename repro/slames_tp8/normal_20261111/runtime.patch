@@ -1,0 +1,190 @@
+diff --git a/repro/slames_tp8/runtime/slames_baseline/matched_profile.py b/repro/slames_tp8/runtime/slames_baseline/matched_profile.py
+--- a/repro/slames_tp8/runtime/slames_baseline/matched_profile.py
++++ b/repro/slames_tp8/runtime/slames_baseline/matched_profile.py
+@@ -23,5 +22,0 @@
+-        load = getattr(runtime, "load_recorder", None)
+-        if load is not None and load.armed:
+-            raise RuntimeError("Finish expert-load collection before switching/recapturing graphs")
+-        if load is not None and load.replay is not None and load.replay.armed:
+-            raise RuntimeError("Save the selected real MoE snapshot before switching graphs")
+@@ -48,3 +42,0 @@
+-        share_recapture_pool = (
+-            draft_manager is not None and os.getenv("SLAMES_TILE_SHARED_RECAPTURE") == "1"
+-        )
+@@ -55,6 +46,0 @@
+-        if share_recapture_pool:
+-            # The original Target and Draft share one allocator pool. Releasing
+-            # both graphs here keeps Draft from pinning the retired Target pool.
+-            draft_manager.release_graphs()
+-            draft_manager.pool = manager.pool
+-            torch.npu.empty_cache()
+@@ -87,2 +73 @@
+-        if not share_recapture_pool:
+-            runner.speculator.capture = lambda: None
++        runner.speculator.capture = lambda: None
+@@ -95,2 +79,0 @@
+-        if share_recapture_pool:
+-            torch.npu.empty_cache()
+@@ -105 +87,0 @@
+-            "shared_graph_pool_recaptured": share_recapture_pool,
+diff --git a/repro/slames_tp8/runtime/slames_baseline/online.py b/repro/slames_tp8/runtime/slames_baseline/online.py
+--- a/repro/slames_tp8/runtime/slames_baseline/online.py
++++ b/repro/slames_tp8/runtime/slames_baseline/online.py
+@@ -2,2 +1,0 @@
+-
+-import os
+@@ -85,17 +82,0 @@
+-        tile_profile_enabled = os.environ.get("SLAMES_TILE_PROFILE") == "1"
+-        if tile_profile_enabled:
+-            from .tile_profile import NativeExpertCounts
+-
+-            if os.environ.get("SLAMES_TILE_INITIAL_ACTIVE", "0") != "0":
+-                raise ValueError("The TP8 tile profiling service must start in baseline mode")
+-            if config.phase != "decode" or not self.uses_compact:
+-                raise ValueError("TP8 tile profiling requires compact, decode-only SLaMES")
+-            self.enabled = False
+-            self.tile_counts = NativeExpertCounts(runner)
+-        else:
+-            self.tile_counts = None
+-        from .load_recorder import create_recorder
+-
+-        self.load_recorder = create_recorder(runner, self.rank, self.phases)
+-        if tile_profile_enabled and self.load_recorder is not None:
+-            raise ValueError("TP8 tile profiling cannot use the old load/replay recorder")
+@@ -112,4 +92,0 @@
+-            if self.tile_counts is not None:
+-                self.tile_counts.register(layer, routed)
+-            if self.load_recorder is not None:
+-                self.load_recorder.register_layer(layer, routed)
+@@ -122,10 +99 @@
+-                if _EXTRA_CTX.is_draft_model:
+-                    return weights, ids
+-                if self.load_recorder is not None:
+-                    preparation = _EXTRA_CTX.moe_comm_method.prepare_finalize
+-                    local = preparation.num_tokens if preparation.replace_allreduce else ids.shape[0]
+-                    offset = self.rank * local
+-                    self.load_recorder.observe(ids, layer, local, offset, 0)
+-                if not self.enabled:
+-                    if self.load_recorder is not None:
+-                        self.load_recorder.observe(ids, layer, local, offset, 1)
++                if not self.enabled or _EXTRA_CTX.is_draft_model:
+@@ -164,2 +131,0 @@
+-                    if self.load_recorder is not None:
+-                        self.load_recorder.observe(ids, layer, local, offset, 1)
+@@ -215,2 +180,0 @@
+-                    if self.load_recorder is not None:
+-                        self.load_recorder.observe(ids, layer, local, offset, 1)
+@@ -218,2 +181,0 @@
+-                if self.load_recorder is not None:
+-                    self.load_recorder.observe(changed_ids, layer, local, offset, 1)
+@@ -225,4 +186,0 @@
+-        if self.tile_counts is not None:
+-            self.tile_counts.validate()
+-        if self.load_recorder is not None:
+-            self.load_recorder.install(self)
+@@ -231,3 +189 @@
+-        if not getattr(self, "enabled", True) and not (
+-            self.load_recorder is not None and self.load_recorder.armed
+-        ):
++        if not getattr(self, "enabled", True):
+@@ -239,2 +194,0 @@
+-        if self.load_recorder is not None:
+-            self.load_recorder.describe(batch, prompts)
+diff --git a/repro/slames_tp8/runtime/slames_baseline/restored_profile.py b/repro/slames_tp8/runtime/slames_baseline/restored_profile.py
+--- a/repro/slames_tp8/runtime/slames_baseline/restored_profile.py
++++ b/repro/slames_tp8/runtime/slames_baseline/restored_profile.py
+@@ -3 +2,0 @@
+-import inspect
+@@ -20,14 +19 @@
+-        if action in ("replay_arm", "replay_save"):
+-            recorder = runtime.load_recorder
+-            if recorder is None or recorder.replay is None:
+-                raise RuntimeError("slames_replay_config is not enabled")
+-            if recorder.in_execute:
+-                raise RuntimeError("Replay controls require idle workers")
+-            if action == "replay_arm" and not recorder.armed:
+-                raise RuntimeError("Arm load metadata before selecting a real replay input")
+-            result = recorder.replay.control(action.removeprefix("replay_"), request.get("label"), request.get("requests"))
+-        elif action in ("load_arm", "load_finish", "load_status"):
+-            if runtime.load_recorder is None:
+-                raise RuntimeError("slames_load_config is not enabled in this service")
+-            result = runtime.load_recorder.control(action.removeprefix("load_"), request.get("label"))
+-        elif action == "switch":
++        if action == "switch":
+@@ -42,2 +27,0 @@
+-            if runtime.load_recorder is not None and runtime.load_recorder.armed:
+-                raise RuntimeError("Finish expert-load collection before resetting policy counters")
+@@ -57,5 +40,0 @@
+-            runtime_source=inspect.getfile(type(runtime)),
+-            extension_source=__file__,
+-            load_recorder_installed=getattr(runtime, 'load_recorder', None) is not None,
+-            replay_capture_installed=(getattr(runtime, 'load_recorder', None) is not None
+-                                      and runtime.load_recorder.replay is not None),
+diff --git a/vllm_ascend/ascend_config.py b/vllm_ascend/ascend_config.py
+--- a/vllm_ascend/ascend_config.py
++++ b/vllm_ascend/ascend_config.py
+@@ -637,3 +636,0 @@
+-    # Read-only before/after route-load observations for the frozen experiment.
+-    slames_load_config: dict[str, Any] = dataclasses.field(default_factory=dict)
+-    slames_replay_config: dict[str, Any] = dataclasses.field(default_factory=dict)
+diff --git a/vllm_ascend/models/deepseek_v41/model.py b/vllm_ascend/models/deepseek_v41/model.py
+--- a/vllm_ascend/models/deepseek_v41/model.py
++++ b/vllm_ascend/models/deepseek_v41/model.py
+@@ -264,4 +263,0 @@
+-        if not is_draft_layer:
+-            from slames_baseline.static_placement import configure_target_moe
+-
+-            configure_target_moe(self, layer_idx, get_current_vllm_config())
+diff --git a/vllm_ascend/ops/fused_moe/moe_comm_method.py b/vllm_ascend/ops/fused_moe/moe_comm_method.py
+--- a/vllm_ascend/ops/fused_moe/moe_comm_method.py
++++ b/vllm_ascend/ops/fused_moe/moe_comm_method.py
+@@ -591,8 +590,0 @@
+-                replay = getattr(fused_experts_input.layer, "_slames_fused_replay", None)
+-                expert_counts = getattr(
+-                    fused_experts_input.layer,
+-                    "_slames_native_expert_counts",
+-                    self.expert_token_nums,
+-                )
+-                if replay is not None:
+-                    replay.snapshot_input(fused_experts_input)
+@@ -615 +607 @@
+-                    expert_token_nums=expert_counts,
++                    expert_token_nums=self.expert_token_nums,
+@@ -617,3 +609 @@
+-                if replay is not None:
+-                    replay.snapshot_output(out, expert_counts)
+-                expert_tokens = expert_counts
++                expert_tokens = self.expert_token_nums
+diff --git a/vllm_ascend/ops/fused_moe/routed_experts.py b/vllm_ascend/ops/fused_moe/routed_experts.py
+--- a/vllm_ascend/ops/fused_moe/routed_experts.py
++++ b/vllm_ascend/ops/fused_moe/routed_experts.py
+@@ -619,7 +618,0 @@
+-    def _map_global_expert_id_to_local_expert_id(self, expert_id: int) -> int:
+-        # Only checkpoint reads use the logical-to-local expert ownership.
+-        placement = getattr(self, "_slames_checkpoint_expert_map", None)
+-        if placement is not None:
+-            return placement[expert_id]
+-        return super()._map_global_expert_id_to_local_expert_id(expert_id)
+-
+@@ -773,5 +765,0 @@
+-        # Route selection, SLaMES and the observer use logical IDs. Native
+-        # dispatch uses physical IDs, including the unchanged reserved bucket.
+-        placement = getattr(self, "_slames_logical_to_physical", None)
+-        if placement is not None:
+-            topk_ids = placement[topk_ids]
+diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model_runner.py
+--- a/vllm_ascend/worker/v2/model_runner.py
++++ b/vllm_ascend/worker/v2/model_runner.py
+@@ -842,6 +842,2 @@
+-                # Multimodal wrappers can retain the compiled backbone under
+-                # language_model.model. Bypass it for this reserve pass only.
+-                target = self.get_model()
+-                language_model = getattr(target, "language_model", target)
+-                logger.info("Reserving MC2 buffers with a %d-row dummy batch", mc2_tokens_capacity)
+-                with disable_compilation(language_model):
++                # Use a call-scoped bypass because skip_compiled would require runner-specific ForwardContext plumbing.
++                with disable_compilation(self.get_model()):
+@@ -855,3 +850,0 @@
+-                torch.npu.synchronize()
+-                logger.info("MC2 buffer reservation finished")
+-            logger.info("Profiling model memory with a %d-slot batch", profile_max_num_tokens)

@@ -1,5 +1,7 @@
 # 复现 DeepSeek V4.1 Flash TP8 SLaMES Skip50 实验
 
+ShareGPT 十波端到端与常规参数的配对 profiling 见[常规版性能复现手册](REPRODUCE_SLAMES_PERFORMANCE.md)。本文面向三种专家布局的 C64/C256/C512 采集。
+
 本分支对应 A3-22 的完整三布局实验。使用 DeepSeek V4.1 Flash 1017 W4A8、8 个 A3 设备、TP8 / EP8 / DP1、Model Runner V2、固定 7 个 DSpark draft，以及 target 和 draft 的 decode 图。Baseline 保留每 token 的 6 条路由。Skip50 使用逐层阈值裁剪 decode 路由，prefill 保持全 6。**Skip50 是冻结策略的名称。实测裁剪比例随请求和层变化。**
 
 ## 1. 准备环境
