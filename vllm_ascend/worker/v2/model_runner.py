@@ -141,6 +141,7 @@ from vllm_ascend.worker.v2.attn_utils import (
 )
 from vllm_ascend.worker.v2.eplb import AscendEPLBController
 from vllm_ascend.worker.v2.input_batch import AscendInputBatch, AscendInputBuffers
+from vllm_ascend.worker.v2.expert_skipping_runtime import ExpertSkippingRuntime
 from vllm_ascend.worker.v2.kv_connector import MambaCopyKVConnector, needs_mamba_state_copy_after_load
 from vllm_ascend.worker.v2.kvpp import KVPPRuntime
 from vllm_ascend.worker.v2.pcp_manager import AscendPCPManager
@@ -180,6 +181,7 @@ class NPUModelRunner(GPUModelRunner):
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         # Ascend-specific configurations
         self.ascend_config = get_ascend_config()
+        self.expert_skipping_runtime: ExpertSkippingRuntime | None = None
         model_config = getattr(vllm_config, "model_config", None)
         self._is_diffusion_gemma = getattr(model_config, "architecture", None) == "DiffusionGemmaForBlockDiffusion"
         if self._is_diffusion_gemma:
@@ -399,6 +401,10 @@ class NPUModelRunner(GPUModelRunner):
             join_nz_warm_thread()
 
         expert_offload.initialize(self)
+        expert_skipping_config = self.ascend_config.expert_skipping_config
+        if expert_skipping_config is not None:
+            with self.jit_warmup_registry.activate():
+                self.expert_skipping_runtime = ExpertSkippingRuntime(self, expert_skipping_config.thresholds_path)
 
         # In cudagraph modes the dumper must be started before graph capture so
         # that aclgraph capture/replay is instrumented (v1 parity: v1 starts
@@ -813,6 +819,8 @@ class NPUModelRunner(GPUModelRunner):
             self._start_dump_data(scheduled_tokens=scheduler_output.num_scheduled_tokens)
 
         self.model_state.kvpp_is_dummy_run = dummy_run or is_profile
+        if self.expert_skipping_runtime is not None and (dummy_run or is_profile):
+            self.expert_skipping_runtime.clear()
         # Reduced LMHead padding needs synchronized token buckets for V2,
         # DCP=1. Share the MC2 dispatcher's policy so active masks agree;
         # DCP>1 retains full capacity and the original coordination policy.
@@ -1247,6 +1255,8 @@ class NPUModelRunner(GPUModelRunner):
         # helper; PCPManager.partition_batch now takes the batch descriptor.
         if self.pcp_manager is not None:
             input_batch = self.pcp_manager.partition_batch(input_batch, batch_desc)
+        if self.expert_skipping_runtime is not None and not self.model_state.kvpp_is_dummy_run:
+            self.expert_skipping_runtime.prepare(input_batch, self.req_states.prompt_len.np[input_batch.idx_mapping_np])
 
         # For mla/sfa, update cos/sin. Here is for execute_model.
         update_cos_sin(input_batch.positions)
