@@ -927,7 +927,11 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash(
     const c10::optional<at::Tensor>& bias_vl_opt,
     int64_t image_sentinel_lo,
     int64_t image_sentinel_count,
-    const c10::optional<at::Tensor>& expert_replica_routing_table_opt)
+    const c10::optional<at::Tensor>& expert_replica_routing_table_opt,
+    const c10::optional<at::Tensor>& expert_skip_active_rows_opt,
+    double expert_skip_mass_threshold,
+    double expert_skip_top1_protection_threshold,
+    int64_t expert_skip_padding_id)
 {
 
     TORCH_CHECK(x.dim() == 2, "x must be 2D, but got dim=", x.dim());
@@ -1031,6 +1035,19 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash(
 
     const at::Tensor& routing_table = c10::value_or_else(
         expert_replica_routing_table_opt, [] { return at::Tensor(); });
+    const at::Tensor& expert_skip_active_rows = c10::value_or_else(expert_skip_active_rows_opt, [] { return at::Tensor(); });
+    if (expert_skip_active_rows.defined()) {
+        TORCH_CHECK(x.scalar_type() == at::kFloat && k == 6 && k_group == 1 && group_count == 1 &&
+                        norm_type == 2 && !has_routing_table,
+                    "Expert skipping in MoE gating requires FP32 ungrouped sqrtsoftplus Top-6 without fused EPLB mapping");
+        TORCH_CHECK(expert_skip_active_rows.dim() == 1 && expert_skip_active_rows.size(0) == rows &&
+                        expert_skip_active_rows.scalar_type() == at::kChar && expert_skip_active_rows.is_contiguous() &&
+                        expert_skip_active_rows.device() == x.device(),
+                    "Expert skip active rows must be a contiguous int8 tensor on the logits device with one entry per row");
+        TORCH_CHECK(expert_skip_mass_threshold >= 0 && expert_skip_mass_threshold <= 1 && expert_skip_top1_protection_threshold >= 0 &&
+                        expert_skip_top1_protection_threshold <= 1 && (expert_skip_padding_id == -1 || expert_skip_padding_id == expert_num),
+                    "Invalid expert skip thresholds or padding ID");
+    }
 
     EXEC_NPU_CMD(aclnnMoeGatingTopKHash,
                  x,
@@ -1039,6 +1056,7 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash(
                  tid2eid,
                  bias_vl,
                  routing_table,
+                 expert_skip_active_rows,
                  k,
                  k_group,
                  group_count,
@@ -1050,6 +1068,9 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash(
                  eps,
                  image_sentinel_lo,
                  image_sentinel_count,
+                 expert_skip_mass_threshold,
+                 expert_skip_top1_protection_threshold,
+                 expert_skip_padding_id,
                  y,
                  expert_idx,
                  out);
@@ -3385,7 +3406,11 @@ TORCH_LIBRARY_EXPAND(CONCAT(_C, _ascend), ops)
         "Tensor? bias_vl=None, "
         "int image_sentinel_lo=129257, "
         "int image_sentinel_count=5, "
-        "Tensor? expert_replica_routing_table=None"
+        "Tensor? expert_replica_routing_table=None, "
+        "Tensor? expert_skip_active_rows=None, "
+        "float expert_skip_mass_threshold=-1.0, "
+        "float expert_skip_top1_protection_threshold=-1.0, "
+        "int expert_skip_padding_id=-2"
         ") -> (Tensor y, Tensor expert_idx, Tensor out)"
         );
     ops.impl("moe_gating_top_k_hash", torch::kPrivateUse1,&vllm_ascend::moe_gating_top_k_hash);

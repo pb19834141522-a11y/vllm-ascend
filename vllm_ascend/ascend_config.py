@@ -508,6 +508,14 @@ class ExpertOffloadConfig:
 
 
 @config
+class ExpertSkippingConfig:
+    """Per-layer thresholds for dynamic expert skipping during decode."""
+
+    model_config = ConfigDict(extra="forbid")
+    thresholds_path: str
+
+
+@config
 class AscendConfig:
     """Configuration Object for additional_config from vllm.configs.
 
@@ -701,6 +709,7 @@ class AscendConfig:
     # Plain MC2 (enable_fused_mc2=1): the same value is passed as
     # dispatch_ffn_combine's max_output_size; 0 falls back to 65536 there.
     mega_moe_max_tokens: int = 0
+    expert_skipping_config: ExpertSkippingConfig | None = None
     ascend_log_path: str = dataclasses.field(
         default_factory=lambda: os.path.join(os.path.expanduser("~"), "ascend", "log", "vllm_ascend")
     )

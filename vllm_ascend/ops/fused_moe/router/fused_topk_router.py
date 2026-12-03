@@ -200,6 +200,44 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
             raise RuntimeError("Fused EPLB mapping requires an initialized expert replica routing table.")
         return table
 
+    def can_fuse_expert_skipping(self, hidden_states: torch.Tensor, router_logits: torch.Tensor) -> bool:
+        # These consumers must see the original logical expert IDs.
+        return (
+            self.eplb_state is None
+            and self.capture_fn is None
+            and self._expert_pool_binding is None
+            and self.custom_routing_function is None
+            and self.scoring_func == "sqrtsoftplus"
+            and self.top_k == 6
+            and self.num_expert_group in (None, 1)
+            and self.topk_group in (None, 1)
+            and router_logits.dtype == torch.float32
+            and self.is_fused_supported(hidden_states)
+            and (
+                self.bias_vl is None
+                or get_current_hardware_profile().supports(HardwareCapability.MOE_GATING_TOP_K_HASH_VISION)
+            )
+        )
+
+    def select_experts_with_skipping(
+        self,
+        hidden_states: torch.Tensor,
+        router_logits: torch.Tensor,
+        input_ids: torch.Tensor | None,
+        active_rows: torch.Tensor,
+        threshold: float,
+        top1_mean: float,
+        padding_expert: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        # The caller has ruled out capture, remapping and other ID consumers.
+        return self._compute_native_routing(
+            hidden_states,
+            router_logits,
+            None,
+            input_ids=input_ids,
+            expert_skip_args=(active_rows, threshold, top1_mean, padding_expert),
+        )
+
     def _compute_routing(
         self,
         hidden_states: torch.Tensor,
@@ -225,6 +263,7 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
         indices_type: torch.dtype | None,
         *,
         input_ids: torch.Tensor | None = None,
+        expert_skip_args: tuple[torch.Tensor, float, float, int] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         fused_supported = self.is_fused_supported(hidden_states)
         # TODO: Revisit this one-time cache if hidden_states.shape[-1] changes
@@ -281,6 +320,15 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
             if text_bias is not None and text_bias.dtype != router_logits.dtype:
                 text_bias = text_bias.to(router_logits.dtype)
             expert_replica_routing_table = self._get_gating_map_table()
+            expert_skip_kwargs = {}
+            if expert_skip_args is not None:
+                active_rows, threshold, top1_mean, padding_expert = expert_skip_args
+                expert_skip_kwargs = dict(
+                    expert_skip_active_rows=active_rows,
+                    expert_skip_mass_threshold=threshold,
+                    expert_skip_top1_protection_threshold=top1_mean,
+                    expert_skip_padding_id=padding_expert,
+                )
             topk_weights, topk_ids, _ = torch.ops._C_ascend.moe_gating_top_k_hash(
                 x=router_logits,
                 k=self.top_k,
@@ -300,6 +348,7 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
                 image_sentinel_lo=self.image_sentinel_lo,
                 image_sentinel_count=DEEPSEEK_V4_IMAGE_SENTINEL_COUNT,
                 expert_replica_routing_table=expert_replica_routing_table,
+                **expert_skip_kwargs,
             )
             return topk_weights.to(torch.float32), topk_ids.to(torch.int32 if indices_type is None else indices_type)
         norm_type = 0 if self.scoring_func == "softmax" else 1

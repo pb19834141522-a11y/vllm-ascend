@@ -26,6 +26,7 @@ from vllm.model_executor.layers.fused_moe import FusedMoERouter, RoutedExperts
 from vllm.model_executor.layers.fused_moe.config import FusedMoEConfig
 from vllm.model_executor.layers.fused_moe.unquantized_fused_moe_method import UnquantizedFusedMoEMethod
 from vllm.model_executor.utils import replace_parameter
+from vllm.v1.worker.ubatching import dbo_current_ubatch_id
 
 from vllm_ascend.ascend_config import get_ascend_config
 from vllm_ascend.ascend_forward_context import _EXTRA_CTX, use_cann_megamoe
@@ -40,6 +41,7 @@ from vllm_ascend.ops.fused_moe.force_eplb import get_force_eplb_topk
 from vllm_ascend.ops.fused_moe.moe_comm_method import (
     AllGatherCommImpl,
     FusedExpertsResult,
+    FusedMC2CommImpl,
     get_moe_comm_method,
 )
 from vllm_ascend.ops.fused_moe.moe_utils import get_moe_num_logical_experts
@@ -421,6 +423,7 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         self.global_redundant_expert_num: int = 0
         self.ascend_pertoken_scale: torch.Tensor | None = None
         self.ascend_mc2_mask: torch.Tensor | None = None
+        self.expert_skipping_applied_in_gating = False
         self.return_with_event = False
 
         runner_type = getattr(vllm_config.model_config, "runner_type", None)
@@ -607,14 +610,59 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         pertoken_scale = prepare_output.pertoken_scale
         if self.router is None:
             raise RuntimeError("AscendRoutedExperts requires a router for expert selection.")
-        topk_weights, topk_ids = self._select_experts(
-            hidden_states=hidden_states,
-            router_logits=router_logits,
-            enable_force_load_balance=enable_force_load_balance,
-            input_ids=input_ids,
-        )
+        expert_skipping_layer = getattr(self, "expert_skipping_layer", None)
+        expert_skipping_applied_in_gating = False
+        if (
+            expert_skipping_layer is not None
+            and isinstance(moe_comm_method, FusedMC2CommImpl)
+            and not _EXTRA_CTX.is_draft_model
+            and not self.mix_placement
+            and not self.global_redundant_expert_num
+            and not self.n_shared_experts
+            and lora_context is None
+            and not enable_force_load_balance
+            and not get_ascend_config().enable_force_eplb
+            and type(self.router) is AscendFusedTopKRouter
+            and self.router.can_fuse_expert_skipping(hidden_states, router_logits)
+        ):
+            prepare_finalize = moe_comm_method.prepare_finalize
+            num_rows = router_logits.shape[0]
+            local_tokens = prepare_finalize.num_tokens if prepare_finalize.replace_allreduce else num_rows
+            cache = forward_context.additional_kwargs.setdefault("expert_skip_gating_active_rows", {})
+            key = (
+                dbo_current_ubatch_id(),
+                prepare_finalize.replace_allreduce,
+                num_rows,
+                local_tokens,
+                mc2_mask is None,
+            )
+            active_rows = cache.get(key)
+            if active_rows is None:
+                rows = expert_skipping_layer.active_rows(num_rows, local_tokens, mc2_mask)
+                # Both element types use one byte and the row mask already contains 0/1.
+                active_rows = rows.view(torch.int8)
+                cache[key] = active_rows
+            threshold, top1_mean = expert_skipping_layer.gating_stats
+            topk_weights, topk_ids = self.router.select_experts_with_skipping(
+                hidden_states,
+                router_logits,
+                input_ids,
+                active_rows,
+                threshold,
+                top1_mean,
+                moe_comm_method.expert_skip_padding_id(),
+            )
+            expert_skipping_applied_in_gating = True
+        else:
+            topk_weights, topk_ids = self._select_experts(
+                hidden_states=hidden_states,
+                router_logits=router_logits,
+                enable_force_load_balance=enable_force_load_balance,
+                input_ids=input_ids,
+            )
         self.ascend_pertoken_scale = pertoken_scale
         self.ascend_mc2_mask = mc2_mask
+        self.expert_skipping_applied_in_gating = expert_skipping_applied_in_gating
         try:
             fused_experts_results: FusedExpertsResult = self.quant_method.apply(
                 layer=self,
@@ -627,6 +675,7 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         finally:
             self.ascend_pertoken_scale = None
             self.ascend_mc2_mask = None
+            self.expert_skipping_applied_in_gating = False
 
         eplb_state = self.router.eplb_state
         if eplb_state is not None:

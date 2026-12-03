@@ -28,6 +28,21 @@ def _router(*, hash_routing=True, vision=False):
     )
 
 
+@pytest.mark.parametrize("has_native_vision", [False, True])
+def test_expert_skipping_fuses_with_native_vision_router_when_supported(monkeypatch, has_native_vision):
+    router = router_module.AscendFusedTopKRouter(
+        top_k=6,
+        global_num_experts=384,
+        scoring_func="sqrtsoftplus",
+        bias_vl=torch.zeros(384),
+    )
+    capabilities = {router_module.HardwareCapability.MOE_GATING_TOP_K_HASH_VISION} if has_native_vision else set()
+    profile = SimpleNamespace(supports=capabilities.__contains__)
+    monkeypatch.setattr(router_module, "get_current_hardware_profile", lambda: profile)
+
+    assert router.can_fuse_expert_skipping(torch.empty(32, 4096), torch.empty(32, 384)) is has_native_vision
+
+
 @pytest.fixture(autouse=True)
 def _mock_moe_config(monkeypatch):
     monkeypatch.setattr(afc, "is_moe_model", lambda _: True)

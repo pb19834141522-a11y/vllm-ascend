@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 import torch
@@ -128,6 +128,19 @@ class MoECommMethod(ABC):
         hidden_states = self.prepare_finalize.finalize(hidden_states, reduce_results, padded_hidden_states_shape)
         return hidden_states
 
+    def _expert_keep_mask(self, inputs: MoEFusedExpertsInput) -> torch.Tensor | None:
+        expert_skipping_layer = getattr(inputs.layer, "expert_skipping_layer", None)
+        if expert_skipping_layer is None:
+            return None
+        if inputs.quant.quant_type != QuantType.W4A8:
+            raise ValueError("Expert skipping requires W4A8 routed experts")
+        local_tokens = (
+            self.prepare_finalize.num_tokens
+            if self.prepare_finalize.replace_allreduce
+            else inputs.topk_weights.shape[0]
+        )
+        return expert_skipping_layer.keep_mask(inputs.topk_weights, local_tokens, inputs.routing.mc2_mask)
+
     def fused_experts(
         self,
         fused_experts_input: MoEFusedExpertsInput,
@@ -151,6 +164,14 @@ class MoECommMethod(ABC):
         token_dispatch_input = build_token_dispatch_input(
             fused_experts_input=fused_experts_input,
         )
+        dispatcher = self.token_dispatcher
+        if isinstance(dispatcher, TokenDispatcherWithMC2) and dispatcher.global_bs == 0:
+            keep = self._expert_keep_mask(fused_experts_input) if dispatcher.mc2_comm_alg != "hierarchy" else None
+            if keep is not None:
+                routing = token_dispatch_input.routing
+                if routing.mc2_mask is not None:
+                    keep = keep & routing.mc2_mask.to(torch.bool).unsqueeze(1)
+                token_dispatch_input = replace(token_dispatch_input, routing=replace(routing, mc2_mask=keep))
         token_dispatch_output = self.token_dispatcher.token_dispatch(token_dispatch_input=token_dispatch_input)
 
         mlp_compute_input = build_mlp_compute_input(
@@ -329,6 +350,12 @@ class FusedMC2CommImpl(MoECommMethod):
 
     def _get_prepare_finalize(self):
         return PrepareAndFinalizeWithMC2(self.moe_config)
+
+    def expert_skip_padding_id(self) -> int:
+        if _EXTRA_CTX.use_mega_moe:
+            return -1
+        # DispatchFFNCombineW4A8 reserves one bucket beyond the real experts.
+        return self.moe_config.num_local_experts * self.token_dispatcher.ep_world_size
 
     def prepare_hccl_teardown(self) -> bool:
         """Invalidate the MegaMoe context before its MC2 group is destroyed."""
@@ -674,7 +701,19 @@ class FusedMC2CommImpl(MoECommMethod):
 
         expert_tokens = None
         if self.enable_fused_mc2 == 1:
-            if _EXTRA_CTX.use_mega_moe:
+            use_mega_moe = _EXTRA_CTX.use_mega_moe
+            keep = None
+            if not getattr(fused_experts_input.layer, "expert_skipping_applied_in_gating", False):
+                keep = self._expert_keep_mask(fused_experts_input)
+            if keep is not None:
+                if weights.shared_w1 is not None:
+                    raise ValueError("Expert skipping requires separate shared-expert execution")
+                fused_experts_input = replace(
+                    fused_experts_input,
+                    topk_ids=fused_experts_input.topk_ids.masked_fill(~keep, self.expert_skip_padding_id()),
+                    topk_weights=fused_experts_input.topk_weights.masked_fill(~keep, 0),
+                )
+            if use_mega_moe:
                 out, expert_tokens = self._apply_cann_mega_moe(
                     fused_experts_input, weights, is_decode_only_node=_EXTRA_CTX.is_decode_only_node
                 )
