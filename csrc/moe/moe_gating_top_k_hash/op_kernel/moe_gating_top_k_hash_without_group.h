@@ -21,12 +21,17 @@
 namespace MoeGatingTopKHash {
 using namespace AscendC;
 
-template <typename T, typename U1, typename U2>
-class MoeGatingTopKHashWithoutGroup {
+struct KeepTopKOutput {
+    static constexpr bool ENABLED = false;
+};
+
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy = KeepTopKOutput>
+class MoeGatingTopKHashWithoutGroup : private OutputPolicy {
 public:
     __aicore__ inline MoeGatingTopKHashWithoutGroup(){};
-    __aicore__ inline void Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable, GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
-                                const MoeGatingTopKHashTilingData *tilingData, TPipe *tPipe);
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl,
+                                GM_ADDR routingTable, GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
+                                const TilingData *tilingData, TPipe *tPipe, GM_ADDR activeRows = nullptr);
     __aicore__ inline void Process();
 
 private:
@@ -76,7 +81,7 @@ private:
     int64_t k_ = 0;
 
     int64_t expertCountAlign_ = 0;
-    const MoeGatingTopKHashTilingData *tilingData_;
+    const TilingData *tilingData_;
 
     template <HardEvent event>
     __aicore__ inline void SetWaitFlag(HardEvent evt)
@@ -87,8 +92,8 @@ private:
     }
 };
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyInBiasAndInitExpertId()
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::CopyInBiasAndInitExpertId()
 {
     LocalTensor<float> biasTensor = biasBuf_.Get<float>();
     LocalTensor<int32_t> expertIdTensor = expertIdBuf_.Get<int32_t>();
@@ -127,8 +132,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyInBiasAndIn
     ArithProgression(expertIdTensor, static_cast<int32_t>(0), static_cast<int32_t>(1), expertCount_);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyInX(int64_t row)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::CopyInX(int64_t row)
 {
     LocalTensor<float> xInLocalTensor = xInQueue_.AllocTensor<float>();
     DataCopyExtParams dataCopyParams{1, static_cast<uint32_t>(expertCount_ * sizeof(T)), 0, 0, 0};
@@ -142,8 +147,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyInX(int64_t
     xInQueue_.EnQue(xInLocalTensor);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::ComputeX(bool useVisionBias)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::ComputeX(bool useVisionBias)
 {
     LocalTensor<float> xNormTensor = xNormBuf_.Get<float>();
     LocalTensor<float> xInLocalTensor = xInQueue_.DeQue<float>();
@@ -218,8 +223,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::ComputeX(bool u
     xInQueue_.FreeTensor(xInLocalTensor);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline bool MoeGatingTopKHashWithoutGroup<T, U1, U2>::IsImageRow(int64_t row)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline bool MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::IsImageRow(int64_t row)
 {
     if (!addBiasVl_) {
         return false;
@@ -231,8 +236,8 @@ __aicore__ inline bool MoeGatingTopKHashWithoutGroup<T, U1, U2>::IsImageRow(int6
            tokenId < static_cast<U1>(tilingData_->imageSentinelLo + tilingData_->imageSentinelCount);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopuOutXNorm(int64_t row)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::CopuOutXNorm(int64_t row)
 {
     LocalTensor<float> outOutTensor = outOutQueue_.AllocTensor<float>();
     LocalTensor<float> xNormTensor = xNormBuf_.Get<float>();
@@ -244,8 +249,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopuOutXNorm(in
     outOutQueue_.FreeTensor(outOutTensor);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExpertIdx()
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::SelectTopKExpertIdx()
 {
     LocalTensor<int32_t> expertIdxOut = expertIdxOutQueue_.AllocTensor<int32_t>();
     LocalTensor<float> xNormWithBiasTensor = xNormWithBiasBuf_.Get<float>();
@@ -273,8 +278,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExper
     expertIdxOutQueue_.EnQue<int32_t>(expertIdxOut);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExpertScore()
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::SelectTopKExpertScore()
 {
     LocalTensor<float> xNormTensor = xNormBuf_.Get<float>();
     LocalTensor<float> yOutTensor = yOutQueue_.AllocTensor<float>();
@@ -286,9 +291,13 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExper
     Gather(yOutTensor, xNormTensor, topKExpertIdWithByte.template ReinterpretCast<uint32_t>(), static_cast<uint32_t>(0),
            k_);
 
-    // Sigmoid/sqrtsoftplus always normalize selected scores; softmax requires renorm=1.
-    if (tilingData_->normType == NORM_TYPE_SIGMOID || tilingData_->normType == NORM_TYPE_SOFTPLUS ||
-        (tilingData_->normType == NORM_TYPE_SOFTMAX && tilingData_->renorm == 1)) {
+    // The dedicated operator supports normalized sigmoid and sqrtsoftplus.
+    bool renorm = true;
+    if constexpr (!OutputPolicy::ENABLED) {
+        renorm = tilingData_->normType == NORM_TYPE_SIGMOID || tilingData_->normType == NORM_TYPE_SOFTPLUS ||
+            (tilingData_->normType == NORM_TYPE_SOFTMAX && tilingData_->renorm == 1);
+    }
+    if (renorm) {
         LocalTensor<float> maxValueTensor = calcTmpBuf_.Get<float>();
         LocalTensor<float> tmpTensor = calcTmpBuf_.Get<float>()[BLOCK_BYTES];
         PipeBarrier<PIPE_V>();
@@ -315,22 +324,27 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExper
     yOutQueue_.EnQue<float>(yOutTensor);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyOut(int64_t row)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::CopyOut(int64_t row)
 {
     LocalTensor<T> yOutTensor = yOutQueue_.DeQue<T>();
     LocalTensor<int32_t> expertIdxOut = expertIdxOutQueue_.DeQue<int32_t>();
+    if constexpr (OutputPolicy::ENABLED) {
+        OutputPolicy::Apply(yOutTensor, expertIdxOut, row + perCoreRowCount_ * blockIdx_, k_);
+    }
     DataCopyExtParams dataCopyParams{1, static_cast<uint32_t>(k_ * sizeof(T)), 0, 0, 0};
     DataCopyPad(yGm_[row * k_], yOutTensor, dataCopyParams);
     dataCopyParams.blockLen = k_ * sizeof(int32_t);
-    eplbMap_.Apply(expertIdxOut, row + tilingData_->perCoreRowCount * blockIdx_);
+    if constexpr (!OutputPolicy::ENABLED) {
+        eplbMap_.Apply(expertIdxOut, row + tilingData_->perCoreRowCount * blockIdx_);
+    }
     DataCopyPad(expertIdxGm_[row * k_], expertIdxOut, dataCopyParams);
     yOutQueue_.FreeTensor(yOutTensor);
     expertIdxOutQueue_.FreeTensor(expertIdxOut);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectExpertIdxByHash(int64_t row)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::SelectExpertIdxByHash(int64_t row)
 {
     LocalTensor<int32_t> expertIdxOut = expertIdxOutQueue_.AllocTensor<int32_t>();
     LocalTensor<U2> hashExpertId = topKExpertIdBuf_.Get<U2>();
@@ -352,15 +366,20 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectExpertIdx
     expertIdxOutQueue_.EnQue<int32_t>(expertIdxOut);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable,
-                                                          GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
-                                                          const MoeGatingTopKHashTilingData *tilingData, TPipe *tPipe)
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::Init(
+    GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable,
+    GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace, const TilingData *tilingData, TPipe *tPipe,
+    GM_ADDR activeRows)
 {
     tilingData_ = tilingData;
     pipe_ = tPipe;
-    eplbMap_.Init(routingTable, tilingData_->routingTableRows,
-                  tilingData_->expertCount, tilingData_->k, pipe_);
+    if constexpr (OutputPolicy::ENABLED) {
+        OutputPolicy::Init(activeRows, tilingData);
+    } else {
+        eplbMap_.Init(routingTable, tilingData_->routingTableRows,
+                      tilingData_->expertCount, tilingData_->k, pipe_);
+    }
     blockIdx_ = GetBlockIdx();
     perCoreRowCount_ = tilingData_->perCoreRowCount;
     if (blockIdx_ == GetBlockNum() - 1) {
@@ -371,7 +390,9 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x,
     expertCount_ = tilingData_->expertCount;
     addBias_ = tilingData_->addBias == 1;
     addBiasVl_ = tilingData_->addBiasVl == 1;
-    outFlag_ = tilingData_->outFlag == 1;
+    if constexpr (!OutputPolicy::ENABLED) {
+        outFlag_ = tilingData_->outFlag == 1;
+    }
     hashFlag_ = tilingData_->hashFlag == 1;
     k_ = tilingData_->k;
 
@@ -380,24 +401,32 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x,
     // init input gm buf
     xGm_.SetGlobalBuffer((__gm__ T *)x + perCoreRowCount_ * expertCount_ * blockIdx_, expertCount_);
     biasGm_.SetGlobalBuffer((__gm__ T *)bias, expertCount_);
-    biasVlGm_.SetGlobalBuffer((__gm__ T *)biasVl, expertCount_);
+    if (!OutputPolicy::ENABLED || addBiasVl_) {
+        biasVlGm_.SetGlobalBuffer((__gm__ T *)biasVl, expertCount_);
+    }
     inputIdsGm_.SetGlobalBuffer((__gm__ U1 *)inputIds);
     tid2eidGm_.SetGlobalBuffer((__gm__ U2 *)tid2eid);
 
     // init output gm buf
     yGm_.SetGlobalBuffer((__gm__ T *)y + perCoreRowCount_ * k_ * blockIdx_, k_);
     expertIdxGm_.SetGlobalBuffer((__gm__ int32_t *)expertIdx + perCoreRowCount_ * k_ * blockIdx_, k_);
-    outGm_.SetGlobalBuffer((__gm__ float *)out + perCoreRowCount_ * expertCount_ * blockIdx_, expertCount_);
+    if constexpr (!OutputPolicy::ENABLED) {
+        outGm_.SetGlobalBuffer((__gm__ float *)out + perCoreRowCount_ * expertCount_ * blockIdx_, expertCount_);
+    }
 
     // init que
     pipe_->InitBuffer(xInQueue_, 1, expertCountAlign_ * sizeof(float) * (sizeof(float) / sizeof(T)));
     pipe_->InitBuffer(yOutQueue_, 1, Align(k_, sizeof(float)) * sizeof(float));
     pipe_->InitBuffer(expertIdxOutQueue_, 1, Align(k_, sizeof(float)) * sizeof(int32_t));
-    pipe_->InitBuffer(outOutQueue_, 1, expertCountAlign_ * sizeof(float));
+    if constexpr (!OutputPolicy::ENABLED) {
+        pipe_->InitBuffer(outOutQueue_, 1, expertCountAlign_ * sizeof(float));
+    }
 
     // init calc buf
     pipe_->InitBuffer(biasBuf_, expertCountAlign_ * sizeof(float) * (sizeof(float) / sizeof(T)));
-    pipe_->InitBuffer(biasVlBuf_, expertCountAlign_ * sizeof(float) * (sizeof(float) / sizeof(T)));
+    if (!OutputPolicy::ENABLED || addBiasVl_) {
+        pipe_->InitBuffer(biasVlBuf_, expertCountAlign_ * sizeof(float) * (sizeof(float) / sizeof(T)));
+    }
     pipe_->InitBuffer(expertIdBuf_, expertCountAlign_ * sizeof(int32_t));
     pipe_->InitBuffer(xNormBuf_, expertCountAlign_ * sizeof(float));
     pipe_->InitBuffer(xNormWithBiasBuf_, expertCountAlign_ * sizeof(float));
@@ -407,8 +436,8 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x,
     pipe_->InitBuffer(calcTmpBuf_, expertCountAlign_ * sizeof(float) * CONSTANT_EIGHT);
 }
 
-template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Process()
+template <typename T, typename U1, typename U2, typename TilingData, typename OutputPolicy>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2, TilingData, OutputPolicy>::Process()
 {
     CopyInBiasAndInitExpertId();
     for (int64_t row = 0; row < curCoreRowCount_; row++) {
@@ -416,8 +445,10 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Process()
         bool useVisionBias = IsImageRow(globalRow);
         CopyInX(row);
         ComputeX(useVisionBias);
-        if (outFlag_) {
-            CopuOutXNorm(row);
+        if constexpr (!OutputPolicy::ENABLED) {
+            if (outFlag_) {
+                CopuOutXNorm(row);
+            }
         }
         if (hashFlag_ && !useVisionBias) {
           SelectExpertIdxByHash(globalRow);

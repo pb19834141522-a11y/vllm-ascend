@@ -165,6 +165,89 @@ def test_ordinary_fusion_eligibility(reason):
     assert not router._can_fuse_gating_map()
 
 
+def test_sigmoid_top8_routes_expert_skipping_to_the_dedicated_operator():
+    hidden_states = torch.empty(3, 32)
+    logits = torch.zeros(3, 256)
+    bias = torch.zeros(256)
+    active_rows = torch.tensor([1, 0, 1], dtype=torch.int8)
+    router = module.AscendFusedTopKRouter(
+        top_k=8,
+        global_num_experts=256,
+        scoring_func="sigmoid",
+        renormalize=True,
+        use_grouped_topk=True,
+        num_expert_group=1,
+        topk_group=1,
+        e_score_correction_bias=bias,
+    )
+    expected = (torch.ones(3, 8), torch.ones(3, 8, dtype=torch.int32), None)
+    with (
+        patch.object(module, "enable_custom_op", return_value=True),
+        patch.object(torch.ops._C_ascend, "moe_gating_top_k_hash", create=True) as legacy_hash,
+        patch.object(
+            torch.ops._C_ascend,
+            "moe_gating_top_k_with_expert_skipping",
+            return_value=expected[:2],
+            create=True,
+        ) as dedicated,
+        patch.object(module.torch_npu, "npu_moe_gating_top_k", return_value=expected, create=True) as stock,
+    ):
+        assert router.can_fuse_expert_skipping(hidden_states, logits)
+        router._compute_routing(hidden_states, logits, None)
+        dedicated.assert_not_called()
+        weights, ids = router.route_with_expert_skipping(logits, None, active_rows, 1.01, -1)
+        legacy_hash.assert_not_called()
+
+    assert weights is expected[0] and ids is expected[1]
+    forwarded = dedicated.call_args.kwargs
+    assert forwarded["bias"] is stock.call_args.kwargs["bias"] is bias
+    assert forwarded["k"] == stock.call_args.kwargs["k"]
+    assert forwarded["norm_type"] == stock.call_args.kwargs["norm_type"]
+    assert forwarded["x"] is logits
+    assert forwarded["active_rows"] is active_rows
+    assert forwarded["threshold"] == 1.01
+    assert forwarded["padding_id"] == -1
+    assert forwarded["input_ids"] is None and forwarded["tid2eid"] is None
+
+
+@pytest.mark.parametrize(("with_hash", "with_vision"), [(True, False), (True, True), (False, True)])
+def test_deepseek_expert_skipping_aligns_input_ids_and_falls_back_without_operator(with_hash, with_vision):
+    logits = torch.zeros(3, 384)
+    input_ids = torch.tensor([9, 8, 7, 6])
+    local_ids = input_ids[:3]
+    active_rows = torch.ones(3, dtype=torch.int8)
+    hash_table = torch.zeros(10, 6, dtype=torch.int64) if with_hash else None
+    bias_vl = torch.zeros(384) if with_vision else None
+    router = module.AscendFusedTopKRouter(
+        top_k=6, global_num_experts=384, scoring_func="sqrtsoftplus", tid2eid=hash_table, bias_vl=bias_vl
+    )
+    custom_ops = SimpleNamespace()
+    with (
+        patch.object(module, "enable_custom_op", return_value=True),
+        patch.object(torch.ops, "_C_ascend", custom_ops),
+        patch.object(router, "_prepare_routing_input_ids", return_value=local_ids) as prepare,
+    ):
+        assert not router.can_fuse_expert_skipping(logits, logits)
+        custom_ops.moe_gating_top_k_with_expert_skipping = Mock(return_value=(None, None))
+        assert router.can_fuse_expert_skipping(logits, logits)
+        assert not router.can_fuse_expert_skipping(logits, torch.empty(3, 2049))
+        assert not router.can_fuse_expert_skipping(logits, torch.empty(384, 3).T)
+        router.route_with_expert_skipping(logits, input_ids, active_rows, 0.5, 384)
+
+    prepare.assert_called_once_with(input_ids, 3)
+    forwarded = custom_ops.moe_gating_top_k_with_expert_skipping.call_args.kwargs
+    assert forwarded["input_ids"] is local_ids
+    if with_hash:
+        assert forwarded["tid2eid"].dtype == torch.int32
+    else:
+        assert forwarded["tid2eid"] is None
+    assert forwarded["bias_vl"] is bias_vl
+    assert forwarded["image_sentinel_lo"] == router.image_sentinel_lo
+    assert forwarded["image_sentinel_count"] == module.DEEPSEEK_V4_IMAGE_SENTINEL_COUNT
+    assert forwarded["norm_type"] == 2
+    assert forwarded["padding_id"] == 384
+
+
 @pytest.mark.parametrize("scoring_func", ["softmax", "sigmoid"])
 @pytest.mark.parametrize("custom_op_enabled", [False, True], ids=["disabled", "missing_operator"])
 def test_ordinary_fusion_falls_back_without_custom_op(scoring_func, custom_op_enabled):

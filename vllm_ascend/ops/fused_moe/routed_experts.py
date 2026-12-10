@@ -28,6 +28,7 @@ from vllm.model_executor.layers.fused_moe import FusedMoERouter, RoutedExperts
 from vllm.model_executor.layers.fused_moe.config import FusedMoEConfig
 from vllm.model_executor.layers.fused_moe.unquantized_fused_moe_method import UnquantizedFusedMoEMethod
 from vllm.model_executor.utils import replace_parameter
+from vllm.triton_utils import HAS_TRITON
 
 from vllm_ascend.ascend_config import get_ascend_config
 from vllm_ascend.ascend_forward_context import (
@@ -50,6 +51,7 @@ from vllm_ascend.ops.fused_moe.moe_comm_method import (
     AllGatherCommImpl,
     DeepGemmFusedMC2CommImpl,
     FusedExpertsResult,
+    FusedMC2CommImpl,
     get_moe_comm_method,
 )
 from vllm_ascend.ops.fused_moe.moe_utils import get_moe_num_logical_experts
@@ -452,6 +454,21 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
             draft_model_config = vllm_config.speculative_config.draft_model_config
             draft_model_config.draft_moe_quant_type = self.quant_type
 
+        if (
+            HAS_TRITON
+            and getattr(ascend_config, "expert_skipping_config", None) is not None
+            and self.quant_type in (QuantType.W4A8, QuantType.W8A8)
+            and runner_type != "draft"
+            and get_mrv2_draft_routing_config() is None
+        ):
+            from vllm_ascend.ops.triton.expert_skipping import register_expert_skipping_warmup
+
+            top_k = self.moe_config.experts_per_token
+            register_expert_skipping_warmup(top_k, torch.float32)
+            dtype = self.moe_config.router_logits_dtype
+            if dtype is not None and dtype != torch.float32:
+                register_expert_skipping_warmup(top_k, dtype)
+
     def get_expert_weights(self) -> Iterable[torch.Tensor | EplbExpertTensorList]:
         try:
             get_weight_views = self.quant_method.get_eplb_weight_views
@@ -720,6 +737,7 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         if self.router is None:
             raise RuntimeError("AscendRoutedExperts requires a router for expert selection.")
         topk_done = None
+        expert_skipping_applied_in_gating = False
         if (
             mega_gate is None
             and topk_after is None
@@ -766,12 +784,48 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
             if mega_gate is not None:
                 topk_weights = topk_ids = None
             elif topk_after is None:
-                topk_weights, topk_ids = self._select_experts(
-                    hidden_states=hidden_states,
-                    router_logits=router_logits,
-                    enable_force_load_balance=enable_force_load_balance,
-                    input_ids=input_ids,
-                )
+                expert_skipping = getattr(self, "expert_skipping_layer", None)
+                if (
+                    expert_skipping is not None
+                    and isinstance(moe_comm_method, FusedMC2CommImpl)
+                    and not _EXTRA_CTX.is_draft_model
+                    and not self.mix_placement
+                    and not self.global_redundant_expert_num
+                    and not self.n_shared_experts
+                    and lora_context is None
+                    and not enable_force_load_balance
+                    and not get_ascend_config().enable_force_eplb
+                    and type(self.router) is AscendFusedTopKRouter
+                    and self.router.can_fuse_expert_skipping(hidden_states, router_logits)
+                ):
+                    prepare_finalize = moe_comm_method.prepare_finalize
+                    num_rows = router_logits.shape[0]
+                    local_tokens = prepare_finalize.num_tokens if prepare_finalize.replace_allreduce else num_rows
+                    cache = forward_context.additional_kwargs.setdefault("expert_skip_gating_active_rows", {})
+                    key = (
+                        prepare_finalize.replace_allreduce,
+                        num_rows,
+                        local_tokens,
+                        mc2_mask is None,
+                    )
+                    if key not in cache:
+                        # The bool mask already has the values and layout required by the int8 input.
+                        cache[key] = expert_skipping.active_rows(num_rows, local_tokens, mc2_mask).view(torch.int8)
+                    topk_weights, topk_ids = self.router.route_with_expert_skipping(
+                        router_logits,
+                        input_ids,
+                        cache[key],
+                        expert_skipping.gating_threshold,
+                        moe_comm_method.expert_skip_padding_id(),
+                    )
+                    expert_skipping_applied_in_gating = True
+                else:
+                    topk_weights, topk_ids = self._select_experts(
+                        hidden_states=hidden_states,
+                        router_logits=router_logits,
+                        enable_force_load_balance=enable_force_load_balance,
+                        input_ids=input_ids,
+                    )
             else:
                 assert input_ids is None
                 topk_weights, topk_ids, topk_done = self._select_experts_with_overlap(
@@ -779,6 +833,8 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
                 )
         self.ascend_pertoken_scale = pertoken_scale
         self.ascend_mc2_mask = mc2_mask
+        if expert_skipping_applied_in_gating:
+            self.expert_skipping_applied_in_gating = True
         try:
             if mega_gate is None:
                 fused_experts_results: FusedExpertsResult = self.quant_method.apply(
@@ -803,6 +859,8 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         finally:
             self.ascend_pertoken_scale = None
             self.ascend_mc2_mask = None
+            if expert_skipping_applied_in_gating:
+                self.expert_skipping_applied_in_gating = False
 
         eplb_state = self.router.eplb_state
         if eplb_state is not None:

@@ -607,6 +607,29 @@ at::Tensor npu_recurrent_gated_delta_rule_310_meta(
     return output;
 }
 
+std::tuple<at::Tensor, at::Tensor> moe_gating_top_k_with_expert_skipping_meta(
+    const at::Tensor& x,
+    int64_t k,
+    const at::Tensor& active_rows,
+    double threshold,
+    int64_t padding_id,
+    int64_t norm_type,
+    const c10::optional<at::Tensor>& bias_opt,
+    const c10::optional<at::Tensor>& input_ids_opt,
+    const c10::optional<at::Tensor>& tid2eid_opt,
+    double routed_scaling_factor,
+    double eps,
+    const c10::optional<at::Tensor>& bias_vl_opt,
+    int64_t image_sentinel_lo,
+    int64_t image_sentinel_count)
+{
+    const c10::SymInt shape[] = {x.sym_size(0), c10::SymInt(k)};
+    return {
+        at::empty_symint(shape, x.options()),
+        at::empty_symint(shape, x.options().dtype(at::kInt)),
+    };
+}
+
 std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash_meta(
     const at::Tensor& x,
     int64_t k,
@@ -1735,6 +1758,7 @@ TORCH_LIBRARY_IMPL_EXPAND(CONCAT(_C, _ascend), Meta, ops) {
     // transpose_kv_cache_by_block
     ops.impl("transpose_kv_cache_by_block", &vllm_ascend::meta::transpose_kv_cache_by_block_meta);
     ops.impl("moe_gating_top_k_hash", &vllm_ascend::meta::moe_gating_top_k_hash_meta);
+    ops.impl("moe_gating_top_k_with_expert_skipping", &vllm_ascend::meta::moe_gating_top_k_with_expert_skipping_meta);
     ops.impl("compressor", &vllm_ascend::meta::compressor_meta);
     ops.impl("compressor_metadata", &vllm_ascend::meta::compressor_metadata_meta);
     ops.impl("npu_quant_lightning_indexer_v2", &vllm_ascend::meta::npu_quant_lightning_indexer_v2_meta);

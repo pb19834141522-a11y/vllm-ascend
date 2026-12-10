@@ -905,6 +905,87 @@ void device_print(const at::Tensor& tensor)
     enqueue_device_print(std::move(payload), stream);
 }
 
+std::tuple<at::Tensor, at::Tensor> moe_gating_top_k_with_expert_skipping(
+    const at::Tensor& x,
+    int64_t k,
+    const at::Tensor& active_rows,
+    double threshold,
+    int64_t padding_id,
+    int64_t norm_type,
+    const c10::optional<at::Tensor>& bias_opt,
+    const c10::optional<at::Tensor>& input_ids_opt,
+    const c10::optional<at::Tensor>& tid2eid_opt,
+    double routed_scaling_factor,
+    double eps,
+    const c10::optional<at::Tensor>& bias_vl_opt,
+    int64_t image_sentinel_lo,
+    int64_t image_sentinel_count)
+{
+    constexpr int64_t NORM_SIGMOID = 1;
+    constexpr int64_t NORM_SQRTSOFTPLUS = 2;
+    constexpr int64_t MAX_EXPERTS = 2048;
+    TORCH_CHECK(x.dim() == 2 && x.scalar_type() == at::kFloat, "Expected FP32 logits with shape [rows, experts]");
+    const int64_t rows = x.size(0);
+    const int64_t experts = x.size(1);
+    TORCH_CHECK(((norm_type == NORM_SQRTSOFTPLUS && k == 6) || (norm_type == NORM_SIGMOID && k == 8)) &&
+                    k <= experts && experts <= MAX_EXPERTS,
+                "Expected sqrtsoftplus Top-6 or sigmoid Top-8 and at most 2048 experts");
+    TORCH_CHECK(active_rows.dim() == 1 && active_rows.size(0) == rows && active_rows.scalar_type() == at::kChar &&
+                    active_rows.is_contiguous() && active_rows.device() == x.device(),
+                "Expected contiguous int8 active_rows with shape [rows] on the logits device");
+    constexpr double MAX_FLOAT = std::numeric_limits<float>::max();
+    TORCH_CHECK(threshold >= 0 && threshold <= MAX_FLOAT && (padding_id == -1 || padding_id == experts),
+                "Expected a nonnegative FP32 threshold and padding ID -1 or the expert count");
+    TORCH_CHECK(static_cast<float>(routed_scaling_factor) > 0 && routed_scaling_factor <= MAX_FLOAT &&
+                    static_cast<float>(eps) > 0 && eps <= MAX_FLOAT,
+                "Expected finite positive FP32 routed_scaling_factor and eps");
+
+    const at::Tensor bias = bias_opt.value_or(at::Tensor());
+    const at::Tensor input_ids = input_ids_opt.value_or(at::Tensor());
+    const at::Tensor tid2eid = tid2eid_opt.value_or(at::Tensor());
+    const at::Tensor bias_vl = bias_vl_opt.value_or(at::Tensor());
+    if (bias.defined()) {
+        TORCH_CHECK(bias.dim() == 1 && bias.size(0) == experts && bias.scalar_type() == at::kFloat &&
+                        bias.device() == x.device(),
+                    "Expected FP32 bias with shape [experts] on the logits device");
+    }
+    if (bias_vl.defined()) {
+        TORCH_CHECK(bias_vl.dim() == 1 && bias_vl.size(0) == experts && bias_vl.scalar_type() == at::kFloat &&
+                        bias_vl.device() == x.device(),
+                    "Expected FP32 bias_vl with shape [experts] on the logits device");
+    }
+    TORCH_CHECK(input_ids.defined() == (tid2eid.defined() || bias_vl.defined()),
+                "input_ids must be provided with tid2eid or bias_vl");
+    if (input_ids.defined()) {
+        TORCH_CHECK(norm_type == NORM_SQRTSOFTPLUS && input_ids.dim() == 1 && input_ids.size(0) == rows &&
+                        (input_ids.scalar_type() == at::kInt || input_ids.scalar_type() == at::kLong) &&
+                        input_ids.device() == x.device(),
+                    "Expected sqrtsoftplus input_ids int32/int64 [rows] on the logits device");
+    }
+    if (bias_vl.defined()) {
+        const int64_t max_id = input_ids.scalar_type() == at::kInt ?
+            std::numeric_limits<int32_t>::max() : std::numeric_limits<int64_t>::max();
+        TORCH_CHECK(image_sentinel_lo >= 0 && image_sentinel_count > 0 &&
+                        image_sentinel_lo <= max_id - image_sentinel_count,
+                    "Expected an image sentinel range representable in the input_ids dtype");
+    }
+    if (tid2eid.defined()) {
+        TORCH_CHECK(tid2eid.dim() == 2 && tid2eid.size(0) > 0 && tid2eid.size(1) == k &&
+                        (tid2eid.scalar_type() == at::kInt || tid2eid.scalar_type() == at::kLong) &&
+                        tid2eid.device() == x.device(),
+                    "Expected tid2eid int32/int64 [vocab, k] on the logits device");
+    }
+
+    at::Tensor y = at::empty({rows, k}, x.options());
+    at::Tensor expert_idx = at::empty({rows, k}, x.options().dtype(at::kInt));
+    if (rows != 0) {
+        EXEC_NPU_CMD(aclnnMoeGatingTopKWithExpertSkipping, x, active_rows, bias, input_ids, tid2eid, bias_vl,
+                     k, threshold, padding_id, norm_type, routed_scaling_factor, eps, image_sentinel_lo,
+                     image_sentinel_count, y, expert_idx);
+    }
+    return {y, expert_idx};
+}
+
 std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash(
     const at::Tensor& x,
     int64_t k,
@@ -3281,6 +3362,14 @@ TORCH_LIBRARY_EXPAND(CONCAT(_C, _ascend), ops)
         ") -> (Tensor y, Tensor expert_idx, Tensor out)"
         );
     ops.impl("moe_gating_top_k_hash", torch::kPrivateUse1,&vllm_ascend::moe_gating_top_k_hash);
+
+    ops.def(
+        "moe_gating_top_k_with_expert_skipping(Tensor x, int k, Tensor active_rows, float threshold, "
+        "int padding_id, int norm_type, Tensor? bias=None, Tensor? input_ids=None, Tensor? tid2eid=None, "
+        "float routed_scaling_factor=1.0, float eps=1e-20, Tensor? bias_vl=None, int image_sentinel_lo=129257, "
+        "int image_sentinel_count=5) -> (Tensor y, Tensor expert_idx)");
+    ops.impl("moe_gating_top_k_with_expert_skipping", torch::kPrivateUse1,
+             &vllm_ascend::moe_gating_top_k_with_expert_skipping);
 
     ops.def(
         "compressor("

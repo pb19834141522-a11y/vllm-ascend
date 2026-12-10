@@ -35,6 +35,10 @@
 
 using namespace AscendC;
 using namespace MoeGatingTopKHash;
+
+template <typename T, typename U1, typename U2>
+using LegacyUngroupedGating = MoeGatingTopKHashWithoutGroup<T, U1, U2, MoeGatingTopKHashTilingData>;
+
 extern "C" __global__ __aicore__ void moe_gating_top_k_hash(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds,
                                                             GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable, GM_ADDR y,
                                                             GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
@@ -64,31 +68,31 @@ extern "C" __global__ __aicore__ void moe_gating_top_k_hash(GM_ADDR x, GM_ADDR b
     } else if (TILING_KEY_IS(TILING_KEY_WITHOUT_GROUP)) {
         GET_TILING_DATA_WITH_STRUCT(MoeGatingTopKHashTilingData, tilingData, tiling);
         const MoeGatingTopKHashTilingData *__restrict t = &tilingData;
-        MoeGatingTopKHashWithoutGroup<DTYPE_X, int32_t, int32_t> op;
+        LegacyUngroupedGating<DTYPE_X, int32_t, int32_t> op;
         op.Init(x, bias, inputIds, tid2eid, biasVl, routingTable, y, expertIdx, out, userWS, t, &tPipe);
         op.Process();
     } else if (TILING_KEY_IS(TILING_KEY_WITHOUT_GROUP_1)) {
         GET_TILING_DATA_WITH_STRUCT(MoeGatingTopKHashTilingData, tilingData, tiling);
         const MoeGatingTopKHashTilingData *__restrict t = &tilingData;
-        MoeGatingTopKHashWithoutGroup<DTYPE_X, int32_t, int64_t> op;
+        LegacyUngroupedGating<DTYPE_X, int32_t, int64_t> op;
         op.Init(x, bias, inputIds, tid2eid, biasVl, routingTable, y, expertIdx, out, userWS, t, &tPipe);
         op.Process();
     } else if (TILING_KEY_IS(TILING_KEY_WITHOUT_GROUP_2)) {
         GET_TILING_DATA_WITH_STRUCT(MoeGatingTopKHashTilingData, tilingData, tiling);
         const MoeGatingTopKHashTilingData *__restrict t = &tilingData;
-        MoeGatingTopKHashWithoutGroup<DTYPE_X, int32_t, int32_t> op;
+        LegacyUngroupedGating<DTYPE_X, int32_t, int32_t> op;
         op.Init(x, bias, inputIds, tid2eid, biasVl, routingTable, y, expertIdx, out, userWS, t, &tPipe);
         op.Process();
     } else if (TILING_KEY_IS(TILING_KEY_WITHOUT_GROUP_3)) {
         GET_TILING_DATA_WITH_STRUCT(MoeGatingTopKHashTilingData, tilingData, tiling);
         const MoeGatingTopKHashTilingData *__restrict t = &tilingData;
-        MoeGatingTopKHashWithoutGroup<DTYPE_X, int64_t, int64_t> op;
+        LegacyUngroupedGating<DTYPE_X, int64_t, int64_t> op;
         op.Init(x, bias, inputIds, tid2eid, biasVl, routingTable, y, expertIdx, out, userWS, t, &tPipe);
         op.Process();
     } else if (TILING_KEY_IS(TILING_KEY_WITHOUT_GROUP_4)) {
         GET_TILING_DATA_WITH_STRUCT(MoeGatingTopKHashTilingData, tilingData, tiling);
         const MoeGatingTopKHashTilingData *__restrict t = &tilingData;
-        MoeGatingTopKHashWithoutGroup<DTYPE_X, int64_t, int32_t> op;
+        LegacyUngroupedGating<DTYPE_X, int64_t, int32_t> op;
         op.Init(x, bias, inputIds, tid2eid, biasVl, routingTable, y, expertIdx, out, userWS, t, &tPipe);
         op.Process();
     } else if (TILING_KEY_IS(TILING_KEY_GENERALIZED)) {

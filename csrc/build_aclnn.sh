@@ -151,6 +151,7 @@ elif [[ "$SOC_VERSION" =~ ^ascend910_93 ]]; then
         "dispatch_ffn_combine_w4_a8"
         "dispatch_ffn_combine_bf16"
         "moe_gating_top_k_hash"
+        "moe_gating_top_k_with_expert_skipping"
         "add_rms_norm_bias"
         "rms_norm_cast"
         "transpose_kv_cache_by_block"

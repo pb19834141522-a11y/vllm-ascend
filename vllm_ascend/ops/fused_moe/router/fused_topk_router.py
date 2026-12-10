@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 DEEPSEEK_V4_IMAGE_SENTINEL_BASE_ID = 129257
 DEEPSEEK_V4_IMAGE_SENTINEL_COUNT = 5
+EXPERT_SKIP_MAX_EXPERTS = 2048
 
 
 def deepseek_v4_image_token_mask(input_ids: torch.Tensor, image_sentinel_lo: int) -> torch.Tensor:
@@ -203,6 +204,82 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
         if table is None:
             raise RuntimeError("Fused EPLB mapping requires an initialized expert replica routing table.")
         return table
+
+    def can_fuse_expert_skipping(self, hidden_states: torch.Tensor, router_logits: torch.Tensor) -> bool:
+        sqrtsoftplus_top6 = (
+            self.scoring_func == "sqrtsoftplus"
+            and self.top_k == 6
+            and (
+                self.bias_vl is None
+                or get_current_hardware_profile().supports(HardwareCapability.MOE_GATING_TOP_K_HASH_VISION)
+            )
+        )
+        sigmoid_top8 = (
+            self.scoring_func == "sigmoid"
+            and self.top_k == 8
+            and self.renormalize
+            and self.tid2eid is None
+            and self.bias_vl is None
+        )
+        # Mapping and capture consumers require the unmodified expert IDs.
+        return (
+            self.eplb_state is None
+            and self.capture_fn is None
+            and self._expert_pool_binding is None
+            and self.custom_routing_function is None
+            and (sqrtsoftplus_top6 or sigmoid_top8)
+            and self.num_expert_group in (None, 1)
+            and self.topk_group in (None, 1)
+            and router_logits.dtype == torch.float32
+            and router_logits.ndim == 2
+            and self.top_k <= router_logits.shape[1] <= EXPERT_SKIP_MAX_EXPERTS
+            and router_logits.is_contiguous()
+            and self.is_fused_supported(hidden_states)
+            and enable_custom_op()
+            and hasattr(torch.ops._C_ascend, "moe_gating_top_k_with_expert_skipping")
+        )
+
+    def route_with_expert_skipping(
+        self,
+        router_logits: torch.Tensor,
+        input_ids: torch.Tensor | None,
+        active_rows: torch.Tensor,
+        threshold: float,
+        padding_id: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        bias = self.e_score_correction_bias
+        if bias is not None:
+            bias = bias.to(router_logits.dtype)
+
+        bias_vl = self.bias_vl
+        if bias_vl is not None:
+            bias_vl = bias_vl.to(router_logits.dtype)
+
+        tid2eid = self.tid2eid
+        if tid2eid is not None or bias_vl is not None:
+            if input_ids is None:
+                raise ValueError("DeepSeek V4 vision/hash MoE routing requires input_ids.")
+            input_ids = self._prepare_routing_input_ids(input_ids, router_logits.shape[0])
+        else:
+            input_ids = None
+        if tid2eid is not None:
+            tid2eid = tid2eid.to(torch.int32)
+
+        return torch.ops._C_ascend.moe_gating_top_k_with_expert_skipping(
+            x=router_logits,
+            k=self.top_k,
+            active_rows=active_rows,
+            threshold=threshold,
+            padding_id=padding_id,
+            norm_type=2 if self.scoring_func == "sqrtsoftplus" else 1,
+            bias=bias,
+            input_ids=input_ids,
+            tid2eid=tid2eid,
+            routed_scaling_factor=self.routed_scaling_factor,
+            bias_vl=bias_vl,
+            image_sentinel_lo=self.image_sentinel_lo,
+            image_sentinel_count=DEEPSEEK_V4_IMAGE_SENTINEL_COUNT,
+        )
 
     def _compute_routing(
         self,

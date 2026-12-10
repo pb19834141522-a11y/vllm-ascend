@@ -247,13 +247,12 @@ KernelMoeTokenUnpermute<T1, T2, T3, PROBS>::CalPartOutToken(const int64_t start_
     int64_t end_token = start_token + this->top_k;
     T2 cal_token_idx = this->indicesLocal.GetValue(start_token);
 
-    // Handle the first token
-    if (cal_token_idx < this->num_out_tokens) {
-        float probsValue = 0;
-        if constexpr (PROBS) {
-            probsValue = this->probs_tensor.GetValue(start_token);
-        }
-
+    // A zero-weight reserved route has no returned payload. Skip it before reading.
+    float probsValue = 1.0f;
+    if constexpr (PROBS) {
+        probsValue = this->probs_tensor.GetValue(start_token);
+    }
+    if (cal_token_idx >= 0 && cal_token_idx < this->num_out_tokens && probsValue != 0.0f) {
         CopyTokenIn(cal_token_idx, h_index, h_length);
         PipeBarrier<PIPE_V>();
         CalFirstToken(probsValue, h_length);
@@ -265,12 +264,10 @@ KernelMoeTokenUnpermute<T1, T2, T3, PROBS>::CalPartOutToken(const int64_t start_
     // Handle the remaining tokens
     for (int64_t token_index = start_token + 1; token_index < end_token; ++token_index) {
         cal_token_idx = this->indicesLocal.GetValue(token_index);
-        if (cal_token_idx < this->num_out_tokens) {
-            float probsValue = 0;
-            if constexpr (PROBS) {
-                probsValue = this->probs_tensor.GetValue(token_index);
-            }
-        
+        if constexpr (PROBS) {
+            probsValue = this->probs_tensor.GetValue(token_index);
+        }
+        if (cal_token_idx >= 0 && cal_token_idx < this->num_out_tokens && probsValue != 0.0f) {
             CopyTokenIn(cal_token_idx, h_index, h_length);
             PipeBarrier<PIPE_V>();
             CalToken(probsValue, h_length);
