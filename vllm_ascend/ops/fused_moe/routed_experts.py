@@ -28,6 +28,7 @@ from vllm.model_executor.layers.fused_moe import FusedMoERouter, RoutedExperts
 from vllm.model_executor.layers.fused_moe.config import FusedMoEConfig
 from vllm.model_executor.layers.fused_moe.unquantized_fused_moe_method import UnquantizedFusedMoEMethod
 from vllm.model_executor.utils import replace_parameter
+from vllm.triton_utils import HAS_TRITON
 
 from vllm_ascend.ascend_config import get_ascend_config
 from vllm_ascend.ascend_forward_context import (
@@ -451,6 +452,21 @@ class AscendRoutedExperts(RoutedExperts):  # type: ignore[no-redef]
         elif runner_type == "draft" and get_mrv2_draft_routing_config() is None:
             draft_model_config = vllm_config.speculative_config.draft_model_config
             draft_model_config.draft_moe_quant_type = self.quant_type
+
+        if (
+            HAS_TRITON
+            and getattr(ascend_config, "expert_skipping_config", None) is not None
+            and self.quant_type in (QuantType.W4A8, QuantType.W8A8)
+            and runner_type != "draft"
+            and get_mrv2_draft_routing_config() is None
+        ):
+            from vllm_ascend.ops.triton.expert_skipping import register_expert_skipping_warmup
+
+            top_k = self.moe_config.experts_per_token
+            register_expert_skipping_warmup(top_k, torch.float32)
+            dtype = self.moe_config.router_logits_dtype
+            if dtype is not None and dtype != torch.float32:
+                register_expert_skipping_warmup(top_k, dtype)
 
     def get_expert_weights(self) -> Iterable[torch.Tensor | EplbExpertTensorList]:
         try:
