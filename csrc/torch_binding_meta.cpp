@@ -624,7 +624,10 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> moe_gating_top_k_hash_meta(
     const c10::optional<at::Tensor>& bias_vl_opt,
     int64_t image_sentinel_lo,
     int64_t image_sentinel_count,
-    const c10::optional<at::Tensor>& expert_replica_routing_table_opt)
+    const c10::optional<at::Tensor>& expert_replica_routing_table_opt,
+    const c10::optional<at::Tensor>& expert_skip_active_rows_opt,
+    double expert_skip_mass_threshold,
+    int64_t expert_skip_padding_id)
 {
     TORCH_CHECK(x.dim() == 2, "x must be 2D, but got dim=", x.dim());
     TORCH_CHECK(

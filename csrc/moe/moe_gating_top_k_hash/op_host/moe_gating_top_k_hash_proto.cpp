@@ -28,6 +28,7 @@ namespace ge {
    * @li bias_vl: An optional 1D vision-token correction bias. When present, input_ids in
    *     [image_sentinel_lo, image_sentinel_lo + image_sentinel_count) use this bias;
    *     all other rows use bias.
+   * @li expert_skip_active_rows: An optional int8 mask of shape (B*S), nonzero for rows eligible for expert skipping.
    *
    * @par Outputs:
    * @li y: A 2D tensor which is the topk value result of moe gating topk, format supports ND, and data type must be the same as that of x.
@@ -46,6 +47,8 @@ namespace ge {
    * @li out_flag: An optional attribute of type bool. true indicating that has renorm output, false indicating that does not have renorm output. The default value is false.
    * @li routed_scaling_factor: An optional attribute of type float, indicating the routed_scaling_factor coefficient in use. The default value is 1.0.
    * @li eps: An optional attribute of type float, indicating the eps coefficient in use. The default value is 1e-20.
+   * @li expert_skip_mass_threshold: Finite nonnegative normalized mass threshold. At least one expert is retained.
+   * @li expert_skip_padding_id: -2 disables expert skipping. Use -1 or E for pruned slots.
    */
 REG_OP(MoeGatingTopKHash)
     .INPUT(x, TensorType({DT_FLOAT, DT_FLOAT16, DT_BF16}))
@@ -54,6 +57,7 @@ REG_OP(MoeGatingTopKHash)
     .OPTIONAL_INPUT(tid2eid, TensorType({DT_INT64, DT_INT32}))
     .OPTIONAL_INPUT(bias_vl, TensorType({DT_FLOAT, DT_FLOAT16, DT_BF16}))
     .OPTIONAL_INPUT(expert_replica_routing_table, TensorType({DT_INT32}))
+    .OPTIONAL_INPUT(expert_skip_active_rows, TensorType({DT_INT8}))
     .OUTPUT(y, TensorType({DT_FLOAT, DT_FLOAT16, DT_BF16}))
     .OUTPUT(expert_idx, TensorType({DT_INT32}))
     .OUTPUT(out, TensorType({DT_FLOAT}))
@@ -68,6 +72,8 @@ REG_OP(MoeGatingTopKHash)
     .ATTR(eps, Float, 1e-20f)
     .ATTR(image_sentinel_lo, Int, 129257)
     .ATTR(image_sentinel_count, Int, 5)
+    .ATTR(expert_skip_mass_threshold, Float, -1.0f)
+    .ATTR(expert_skip_padding_id, Int, -2)
     .OP_END_FACTORY_REG(MoeGatingTopKHash)
 
 } // namespace ge

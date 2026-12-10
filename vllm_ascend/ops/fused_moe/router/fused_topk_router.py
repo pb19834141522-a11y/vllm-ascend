@@ -204,6 +204,35 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
             raise RuntimeError("Fused EPLB mapping requires an initialized expert replica routing table.")
         return table
 
+    def can_fuse_expert_skipping(self, hidden_states: torch.Tensor, router_logits: torch.Tensor) -> bool:
+        sqrtsoftplus_top6 = (
+            self.scoring_func == "sqrtsoftplus"
+            and self.top_k == 6
+            and (
+                self.bias_vl is None
+                or get_current_hardware_profile().supports(HardwareCapability.MOE_GATING_TOP_K_HASH_VISION)
+            )
+        )
+        sigmoid_top8 = (
+            self.scoring_func == "sigmoid"
+            and self.top_k == 8
+            and self.renormalize
+            and self.tid2eid is None
+            and self.bias_vl is None
+        )
+        # Mapping and capture consumers require the unmodified expert IDs.
+        return (
+            self.eplb_state is None
+            and self.capture_fn is None
+            and self._expert_pool_binding is None
+            and self.custom_routing_function is None
+            and (sqrtsoftplus_top6 or sigmoid_top8)
+            and self.num_expert_group in (None, 1)
+            and self.topk_group in (None, 1)
+            and router_logits.dtype == torch.float32
+            and self.is_fused_supported(hidden_states)
+        )
+
     def _compute_routing(
         self,
         hidden_states: torch.Tensor,
@@ -230,6 +259,7 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
         *,
         input_ids: torch.Tensor | None = None,
         input_ids_are_local: bool = False,
+        expert_skip_args: tuple[torch.Tensor, float, int] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         fused_supported = self.is_fused_supported(hidden_states)
         # TODO: Revisit this one-time cache if hidden_states.shape[-1] changes
@@ -248,6 +278,15 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
         topk_group = self.topk_group if self.topk_group is not None else 1
         num_expert_group = self.num_expert_group if self.num_expert_group is not None else 1
         renorm = int(self.renormalize)
+        expert_skip_kwargs = {}
+        if expert_skip_args is not None:
+            active_rows, threshold, padding_id = expert_skip_args
+            expert_skip_kwargs = {
+                "expert_skip_active_rows": active_rows,
+                "expert_skip_mass_threshold": threshold,
+                "expert_skip_padding_id": padding_id,
+            }
+
         if self.scoring_func == "sqrtsoftplus":
             if self.tid2eid is not None or self.bias_vl is not None:
                 if input_ids is None:
@@ -306,12 +345,13 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
                 image_sentinel_lo=self.image_sentinel_lo,
                 image_sentinel_count=DEEPSEEK_V4_IMAGE_SENTINEL_COUNT,
                 expert_replica_routing_table=expert_replica_routing_table,
+                **expert_skip_kwargs,
             )
             return topk_weights.to(torch.float32), topk_ids.to(torch.int32 if indices_type is None else indices_type)
         norm_type = 0 if self.scoring_func == "softmax" else 1
         if self.e_score_correction_bias is not None and self.e_score_correction_bias.dtype != router_logits.dtype:
             self.e_score_correction_bias = self.e_score_correction_bias.to(router_logits.dtype)
-        if self._use_gating_top_k_with_map:
+        if self._use_gating_top_k_with_map or expert_skip_args is not None:
             topk_weights, topk_ids, _ = torch.ops._C_ascend.moe_gating_top_k_hash(
                 x=router_logits,
                 k=self.top_k,
@@ -325,6 +365,7 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
                 eps=1e-20,
                 bias=self.e_score_correction_bias,
                 expert_replica_routing_table=self._get_gating_map_table(),
+                **expert_skip_kwargs,
             )
             return topk_weights, topk_ids
         topk_weights, topk_ids, _ = torch_npu.npu_moe_gating_top_k(

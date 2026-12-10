@@ -25,8 +25,10 @@ template <typename T, typename U1, typename U2>
 class MoeGatingTopKHashWithoutGroup {
 public:
     __aicore__ inline MoeGatingTopKHashWithoutGroup(){};
-    __aicore__ inline void Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable, GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
-                                const MoeGatingTopKHashTilingData *tilingData, TPipe *tPipe);
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl,
+                                GM_ADDR routingTable, GM_ADDR expertSkipActiveRows, GM_ADDR y, GM_ADDR expertIdx,
+                                GM_ADDR out, GM_ADDR workspace, const MoeGatingTopKHashTilingData *tilingData,
+                                TPipe *tPipe);
     __aicore__ inline void Process();
 
 private:
@@ -38,9 +40,15 @@ private:
     __aicore__ inline void SelectExpertIdxByHash(int64_t row);
     __aicore__ inline bool IsImageRow(int64_t row);
     __aicore__ inline void SelectTopKExpertScore();
+    template <int32_t K>
+    __aicore__ inline void SkipExpertsByMass(LocalTensor<float> weights, LocalTensor<int32_t> expertIds);
     __aicore__ inline void CopyOut(int64_t row);
 
 private:
+    static constexpr int32_t EXPERT_SKIP_SOFTPLUS_K = 6;
+    static constexpr int32_t EXPERT_SKIP_SIGMOID_K = 8;
+    static constexpr int32_t EXPERT_SKIP_NEGATIVE_PADDING_ID = -1;
+
     TPipe *pipe_;
     MoeGatingTopKHash::EplbMap eplbMap_;
     TQue<QuePosition::VECIN, 1> xInQueue_;
@@ -61,6 +69,7 @@ private:
     GlobalTensor<T> biasVlGm_;
     GlobalTensor<U1> inputIdsGm_;
     GlobalTensor<U2> tid2eidGm_;
+    GlobalTensor<int8_t> expertSkipActiveRowsGm_;
     GlobalTensor<T> yGm_;
     GlobalTensor<int32_t> expertIdxGm_;
     GlobalTensor<float> outGm_;
@@ -73,6 +82,7 @@ private:
     bool addBiasVl_ = false;
     bool outFlag_ = false;
     bool hashFlag_ = false;
+    bool expertSkipEnabled_ = false;
     int64_t k_ = 0;
 
     int64_t expertCountAlign_ = 0;
@@ -316,14 +326,99 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectTopKExper
 }
 
 template <typename T, typename U1, typename U2>
+template <int32_t K>
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SkipExpertsByMass(
+    LocalTensor<float> weights, LocalTensor<int32_t> expertIds)
+{
+    SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
+    float scores[K];
+    int32_t slots[K];
+    for (int32_t i = 0; i < K; ++i) {
+        scores[i] = weights.GetValue(i);
+        slots[i] = i;
+    }
+    // Use the same FP32 addition order as the expert-skip reference policy.
+    const float firstFour = (scores[0] + scores[1]) + (scores[2] + scores[3]);
+    float total;
+    if constexpr (K == EXPERT_SKIP_SOFTPLUS_K) {
+        total = firstFour + (scores[4] + scores[5]);
+    } else {
+        total = firstFour + ((scores[4] + scores[5]) + (scores[6] + scores[7]));
+    }
+    if (!(total > 0.0f)) {
+        return;
+    }
+    constexpr float minNormal = 0x1p-126f;
+    const float denominator = total < minNormal ? minNormal : total;
+    for (int32_t i = 0; i < K; ++i) {
+        scores[i] /= denominator;
+    }
+
+    // Stable ascending order lets us remove the lowest-mass prefix in original slots.
+    for (int32_t i = 1; i < K; ++i) {
+        const float score = scores[i];
+        const int32_t slot = slots[i];
+        int32_t j = i;
+        while (j > 0 && scores[j - 1] > score) {
+            scores[j] = scores[j - 1];
+            slots[j] = slots[j - 1];
+            --j;
+        }
+        scores[j] = score;
+        slots[j] = slot;
+    }
+    const float threshold = tilingData_->expertSkipMassThreshold;
+    int32_t skipCount = 0;
+    if constexpr (K == EXPERT_SKIP_SOFTPLUS_K) {
+        float cumulative = scores[0];
+        skipCount = cumulative <= threshold;
+        for (int32_t i = 1; i < K; ++i) {
+            cumulative += scores[i];
+            skipCount += cumulative <= threshold;
+        }
+    } else {
+        // The wide Triton path computes a doubling-stride FP32 prefix scan.
+        for (int32_t stride = 1; stride < K; stride *= 2) {
+            for (int32_t i = K - 1; i >= stride; --i) {
+                scores[i] += scores[i - stride];
+            }
+        }
+        for (int32_t i = 0; i < K; ++i) {
+            skipCount += scores[i] <= threshold;
+        }
+    }
+    if (skipCount == K) {
+        --skipCount;
+    }
+    if (skipCount == 0) {
+        return;
+    }
+    for (int32_t i = 0; i < skipCount; ++i) {
+        weights.SetValue(slots[i], 0.0f);
+        expertIds.SetValue(slots[i], tilingData_->expertSkipPaddingId);
+    }
+    SetWaitFlag<HardEvent::S_MTE3>(HardEvent::S_MTE3);
+}
+
+template <typename T, typename U1, typename U2>
 __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::CopyOut(int64_t row)
 {
     LocalTensor<T> yOutTensor = yOutQueue_.DeQue<T>();
     LocalTensor<int32_t> expertIdxOut = expertIdxOutQueue_.DeQue<int32_t>();
+    const int64_t globalRow = row + perCoreRowCount_ * blockIdx_;
+    eplbMap_.Apply(expertIdxOut, globalRow);
+    if constexpr (IsSameType<T, float>::value) {
+        if (expertSkipEnabled_ && expertSkipActiveRowsGm_.GetValue(globalRow) != 0) {
+            if (k_ == EXPERT_SKIP_SOFTPLUS_K) {
+                SkipExpertsByMass<EXPERT_SKIP_SOFTPLUS_K>(yOutTensor, expertIdxOut);
+            } else {
+                SkipExpertsByMass<EXPERT_SKIP_SIGMOID_K>(yOutTensor, expertIdxOut);
+            }
+        }
+    }
     DataCopyExtParams dataCopyParams{1, static_cast<uint32_t>(k_ * sizeof(T)), 0, 0, 0};
     DataCopyPad(yGm_[row * k_], yOutTensor, dataCopyParams);
     dataCopyParams.blockLen = k_ * sizeof(int32_t);
-    eplbMap_.Apply(expertIdxOut, row + tilingData_->perCoreRowCount * blockIdx_);
     DataCopyPad(expertIdxGm_[row * k_], expertIdxOut, dataCopyParams);
     yOutQueue_.FreeTensor(yOutTensor);
     expertIdxOutQueue_.FreeTensor(expertIdxOut);
@@ -353,9 +448,10 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::SelectExpertIdx
 }
 
 template <typename T, typename U1, typename U2>
-__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable,
-                                                          GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
-                                                          const MoeGatingTopKHashTilingData *tilingData, TPipe *tPipe)
+__aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(
+    GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR tid2eid, GM_ADDR biasVl, GM_ADDR routingTable,
+    GM_ADDR expertSkipActiveRows, GM_ADDR y, GM_ADDR expertIdx, GM_ADDR out, GM_ADDR workspace,
+    const MoeGatingTopKHashTilingData *tilingData, TPipe *tPipe)
 {
     tilingData_ = tilingData;
     pipe_ = tPipe;
@@ -383,6 +479,16 @@ __aicore__ inline void MoeGatingTopKHashWithoutGroup<T, U1, U2>::Init(GM_ADDR x,
     biasVlGm_.SetGlobalBuffer((__gm__ T *)biasVl, expertCount_);
     inputIdsGm_.SetGlobalBuffer((__gm__ U1 *)inputIds);
     tid2eidGm_.SetGlobalBuffer((__gm__ U2 *)tid2eid);
+    if constexpr (IsSameType<T, float>::value) {
+        const bool canSkip = (tilingData_->normType == NORM_TYPE_SOFTPLUS && k_ == EXPERT_SKIP_SOFTPLUS_K) ||
+            (tilingData_->normType == NORM_TYPE_SIGMOID && k_ == EXPERT_SKIP_SIGMOID_K);
+        expertSkipEnabled_ = expertSkipActiveRows != nullptr && canSkip &&
+            (tilingData_->expertSkipPaddingId == EXPERT_SKIP_NEGATIVE_PADDING_ID ||
+             tilingData_->expertSkipPaddingId == expertCount_);
+        if (expertSkipEnabled_) {
+            expertSkipActiveRowsGm_.SetGlobalBuffer(reinterpret_cast<__gm__ int8_t *>(expertSkipActiveRows));
+        }
+    }
 
     // init output gm buf
     yGm_.SetGlobalBuffer((__gm__ T *)y + perCoreRowCount_ * k_ * blockIdx_, k_);

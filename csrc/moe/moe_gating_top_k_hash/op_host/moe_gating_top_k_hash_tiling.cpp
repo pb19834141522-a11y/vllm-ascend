@@ -14,7 +14,11 @@
  */
 #include "moe_gating_top_k_hash_tiling.h"
 #include "moe_gating_top_k_hash_tiling_arch35.h"
+#include <acl/acl_rt.h>
+#include <cmath>
 #include <graph/utils/type_utils.h>
+#include <platform/platform_infos_def.h>
+#include <string_view>
 
 namespace optiling {
 const static int64_t GROUP_SELECT_MODE_MAX = 0;
@@ -39,6 +43,7 @@ const static int64_t INPUT_IDS_INPUT_INDEX = 2;
 const static int64_t TID_TO_EID_INPUT_INDEX = 3;
 const static int64_t BIAS_VL_INPUT_INDEX = 4;
 const static int64_t ROUTING_TABLE_INPUT_INDEX = 5;
+const static int64_t EXPERT_SKIP_ACTIVE_ROWS_INPUT_INDEX = 6;
 const static int64_t Y_OUTPUT_INDEX = 0;
 const static int64_t EXPERT_IDX_OUTPUT_INDEX = 1;
 const static int64_t OUT_OUTPUT_INDEX = 2;
@@ -53,6 +58,16 @@ const static int64_t ROUTED_SCALING_FACTOR_ATTR_INDEX = 7;
 const static int64_t EPS_ATTR_INDEX = 8;
 const static int64_t IMAGE_SENTINEL_LO_ATTR_INDEX = 9;
 const static int64_t IMAGE_SENTINEL_COUNT_ATTR_INDEX = 10;
+const static int64_t EXPERT_SKIP_MASS_THRESHOLD_ATTR_INDEX = 11;
+const static int64_t EXPERT_SKIP_PADDING_ID_ATTR_INDEX = 12;
+constexpr int64_t EXPERT_SKIP_DISABLED = -2;
+
+static bool IsA3Soc(std::string_view name)
+{
+    constexpr std::string_view prefix = "Ascend910_93";
+    const auto family = name.substr(0, prefix.size());
+    return family == prefix || family == "ascend910_93";
+}
 const static int64_t DEFAULT_WORKSPACE_SIZE = 16777216; // 预留16M空间
 const static uint32_t DATATYPESIZE_FLOAT = 4;
 const static bool IS_LARGEST = true;
@@ -120,6 +135,7 @@ public:
 private:
     ge::graphStatus CheckInputShape();
     ge::graphStatus CheckAttr();
+    ge::graphStatus CheckExpertSkip();
     ge::graphStatus CheckOutShape();
     void SplitRows();
     void CalTmpBufUbSize();
@@ -297,6 +313,42 @@ ge::graphStatus MoeGatingTopKHashTilingBase::CheckAttr()
 
     moeGatingTopKTilingData_.set_perGroupExpertCount(perGroupExpertCount_);
     moeGatingTopKTilingData_.set_perGroupExpertCountAlign(groupExpertCountAlign);
+    return ge::GRAPH_SUCCESS;
+}
+
+ge::graphStatus MoeGatingTopKHashTilingBase::CheckExpertSkip()
+{
+    const int64_t paddingExpert = moeGatingTopKTilingData_.get_expertSkipPaddingId();
+    if (paddingExpert == EXPERT_SKIP_DISABLED) {
+        return ge::GRAPH_SUCCESS;
+    }
+    const bool sqrtSoftplusTop6 = normType_ == NORM_TYPE_SOFTPLUS && k_ == 6;
+    const bool sigmoidTop8 = normType_ == NORM_TYPE_SIGMOID && k_ == 8 && renorm_ == RENORM_L1 &&
+        inputIdsShape_ == nullptr && tid2eidShape_ == nullptr && !addBiasVl_;
+    OPS_ERR_IF((!sqrtSoftplusTop6 && !sigmoidTop8) || kGroup_ != 1 || groupCount_ != 1 ||
+                   context_->GetInputDesc(X_INPUT_INDEX)->GetDataType() != ge::DT_FLOAT ||
+                   moeGatingTopKTilingData_.get_routingTableRows() != 0,
+               OPS_LOG_E(context_,
+                         "Expert skipping requires ungrouped float32 sqrtsoftplus Top-6 or normalized sigmoid Top-8 without EPLB mapping."),
+               return ge::GRAPH_FAILED);
+
+    const float threshold = moeGatingTopKTilingData_.get_expertSkipMassThreshold();
+    OPS_ERR_IF(!std::isfinite(threshold) || threshold < 0.0f,
+               OPS_LOG_E(context_, "Expert skip mass must be finite and nonnegative."),
+               return ge::GRAPH_FAILED);
+    OPS_ERR_IF(paddingExpert != -1 && paddingExpert != expertCount_,
+               OPS_LOG_E(context_, "Expert skip padding ID must be -1 or the routed expert count."),
+               return ge::GRAPH_FAILED);
+
+    const auto *activeRows = context_->GetOptionalInputShape(EXPERT_SKIP_ACTIVE_ROWS_INPUT_INDEX);
+    const auto *activeRowsDesc = context_->GetOptionalInputDesc(EXPERT_SKIP_ACTIVE_ROWS_INPUT_INDEX);
+    OPS_ERR_IF(activeRows == nullptr || activeRowsDesc == nullptr,
+               OPS_LOG_E(context_, "Expert skipping requires an active-row mask."),
+               return ge::GRAPH_FAILED);
+    const auto &shape = activeRows->GetStorageShape();
+    OPS_ERR_IF(shape.GetDimNum() != 1 || shape.GetDim(0) != rows_ || activeRowsDesc->GetDataType() != ge::DT_INT8,
+               OPS_LOG_E(context_, "Expert skip active-row mask must be int8 with shape [rows]."),
+               return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
 
@@ -486,6 +538,12 @@ ge::graphStatus MoeGatingTopKHashTilingBase::GetShapeAttrsInfo()
     }
     moeGatingTopKTilingData_.set_imageSentinelCount(imageSentinelCount_);
 
+    const auto *expertSkipMassThreshold = attrs->GetAttrPointer<float>(EXPERT_SKIP_MASS_THRESHOLD_ATTR_INDEX);
+    const auto *expertSkipPaddingId = attrs->GetAttrPointer<int64_t>(EXPERT_SKIP_PADDING_ID_ATTR_INDEX);
+    moeGatingTopKTilingData_.set_expertSkipMassThreshold(expertSkipMassThreshold == nullptr ? -1.0f : *expertSkipMassThreshold);
+    moeGatingTopKTilingData_.set_expertSkipPaddingId(
+        expertSkipPaddingId == nullptr ? EXPERT_SKIP_DISABLED : *expertSkipPaddingId);
+
     inputDtypeSize_ = static_cast<int64_t>(ge::GetSizeByDataType(context_->GetInputDesc(0)->GetDataType()));
     return ge::GRAPH_SUCCESS;
 }
@@ -600,6 +658,11 @@ ge::graphStatus MoeGatingTopKHashTilingBase::DoOpTiling()
         return ret;
     }
 
+    ret = CheckExpertSkip();
+    if (ret != ge::GRAPH_SUCCESS) {
+        return ret;
+    }
+
     CalTmpBufUbSize();
     SplitRows();
 
@@ -682,7 +745,24 @@ ge::graphStatus TilingForMoeGatingTopKHash(gert::TilingContext *context)
                return ge::GRAPH_FAILED);
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(platformInfo);
     auto socVersion = ascendcPlatform.GetSocVersion();
-    if (socVersion == platform_ascendc::SocVersion::ASCEND950) {
+    const auto *attrs = context->GetAttrs();
+    const auto *expertSkipPaddingId = attrs == nullptr ? nullptr :
+        attrs->GetAttrPointer<int64_t>(EXPERT_SKIP_PADDING_ID_ATTR_INDEX);
+    const bool expertSkipEnabled = expertSkipPaddingId != nullptr && *expertSkipPaddingId != EXPERT_SKIP_DISABLED;
+    if (expertSkipEnabled && socVersion != platform_ascendc::SocVersion::ASCEND910_93) {
+        // The tiling context can report a compatible architecture enum instead of the device SoC.
+        std::string platformSoc;
+        platformInfo->GetPlatformRes("version", "SoC_version", platformSoc);
+        if (!IsA3Soc(platformSoc)) {
+            const char *runtimeSoc = aclrtGetSocName();
+            OPS_ERR_IF(runtimeSoc == nullptr || !IsA3Soc(runtimeSoc),
+                       OPS_LOG_E(context, "Expert skipping in MoE gating requires Atlas A3. Platform enum=%d, SoC=%s, runtime=%s.",
+                                 static_cast<int>(socVersion), platformSoc.c_str(),
+                                 runtimeSoc == nullptr ? "<unknown>" : runtimeSoc),
+                       return ge::GRAPH_FAILED);
+        }
+    }
+    if (!expertSkipEnabled && socVersion == platform_ascendc::SocVersion::ASCEND950) {
         OPS_LOG_I(context, "Using arch35 tiling for ASCEND950");
           MoeGatingTopKHashRegBase::MoeGatingTopKHashTilingRegbase moeGatingTopKTilingRegbase(context);
           return moeGatingTopKTilingRegbase.DoOpTiling();

@@ -165,6 +165,44 @@ def test_ordinary_fusion_eligibility(reason):
     assert not router._can_fuse_gating_map()
 
 
+def test_sigmoid_top8_fuses_expert_skipping_with_stock_gating_arguments():
+    hidden_states = torch.empty(3, 32)
+    logits = torch.zeros(3, 256)
+    bias = torch.zeros(256)
+    active_rows = torch.tensor([1, 0, 1], dtype=torch.int8)
+    router = module.AscendFusedTopKRouter(
+        top_k=8,
+        global_num_experts=256,
+        scoring_func="sigmoid",
+        renormalize=True,
+        use_grouped_topk=True,
+        num_expert_group=1,
+        topk_group=1,
+        e_score_correction_bias=bias,
+    )
+    expected = (torch.ones(3, 8), torch.ones(3, 8, dtype=torch.int32), None)
+    assert router.can_fuse_expert_skipping(hidden_states, logits)
+    with (
+        patch.object(torch.ops._C_ascend, "moe_gating_top_k_hash", return_value=expected, create=True) as fused,
+        patch.object(module.torch_npu, "npu_moe_gating_top_k", return_value=expected, create=True) as stock,
+    ):
+        router._compute_routing(hidden_states, logits, None)
+        fused.assert_not_called()
+        weights, ids = router._compute_native_routing(
+            hidden_states, logits, None, expert_skip_args=(active_rows, 1.01, -1)
+        )
+
+    assert weights is expected[0] and ids is expected[1]
+    forwarded = fused.call_args.kwargs
+    assert forwarded["bias"] is stock.call_args.kwargs["bias"] is bias
+    assert all(forwarded[key] == value for key, value in stock.call_args.kwargs.items() if key != "bias")
+    assert forwarded["x"] is logits
+    assert forwarded["expert_skip_active_rows"] is active_rows
+    assert forwarded["expert_skip_mass_threshold"] == 1.01
+    assert forwarded["expert_skip_padding_id"] == -1
+    assert forwarded["expert_replica_routing_table"] is None
+
+
 @pytest.mark.parametrize("scoring_func", ["softmax", "sigmoid"])
 @pytest.mark.parametrize("custom_op_enabled", [False, True], ids=["disabled", "missing_operator"])
 def test_ordinary_fusion_falls_back_without_custom_op(scoring_func, custom_op_enabled):

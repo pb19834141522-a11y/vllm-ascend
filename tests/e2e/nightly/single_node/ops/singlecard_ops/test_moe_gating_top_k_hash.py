@@ -6,7 +6,8 @@ import pytest
 import torch
 import torch_npu
 
-from vllm_ascend.device.device_config import is_950
+from vllm_ascend.device.device_config import get_ascend_device_type, is_950
+from vllm_ascend.device.hardware import AscendDeviceType
 from vllm_ascend.distributed.eplb.tensor_ops import build_expert_replica_routing_table
 from vllm_ascend.ops.fused_moe.eplb import map_to_physical_for_ascend
 from vllm_ascend.utils import enable_custom_op
@@ -357,3 +358,54 @@ def test_gating_map_matches_separate_ops(rows, experts, with_hash, dtype, execut
         if previous is not None:
             assert (expected != previous).all()
         previous = expected
+
+
+@pytest.mark.parametrize(
+    ("norm_type", "experts", "top_k", "padding_id"),
+    [(2, 384, 6, 384), (2, 384, 6, -1), (1, 256, 8, -1)],
+)
+@pytest.mark.parametrize(("execution_mode", "threshold"), [("eager", 0.4), ("graph", 1.01)])
+def test_expert_skipping_matches_separate_mask(norm_type, experts, top_k, padding_id, execution_mode, threshold):
+    if get_ascend_device_type() != AscendDeviceType.A3:
+        pytest.skip("Native expert skipping requires A3")
+
+    rows = 33
+    logits = torch.randn(rows, experts, generator=torch.Generator().manual_seed(42)).npu()
+    options = dict(k=top_k, norm_type=norm_type, renorm=int(norm_type == 1))
+    op = torch.ops._C_ascend.moe_gating_top_k_hash
+    ref_weights, ref_ids, _ = op(logits, **options)
+    ref_weights, ref_ids = ref_weights.cpu(), ref_ids.cpu()
+    mask = torch.arange(rows).remainder(3) == 1
+    active_rows = mask.to(device=logits.device, dtype=torch.int8)
+
+    def run():
+        return op(
+            logits,
+            **options,
+            expert_skip_active_rows=active_rows,
+            expert_skip_mass_threshold=threshold,
+            expert_skip_padding_id=padding_id,
+        )
+
+    if execution_mode == "graph":
+        run()
+        torch.npu.synchronize()
+        graph = torch.npu.NPUGraph()
+        with torch.npu.graph(graph):
+            weights, ids, _ = run()
+
+    order = torch.argsort(ref_weights, dim=-1, stable=True)
+    sorted_weights = ref_weights.gather(-1, order)
+    mass = sorted_weights / sorted_weights.sum(-1, keepdim=True)
+    skip_count = (mass.cumsum(-1) <= threshold).sum(-1).clamp_max(top_k - 1)
+    for current_mask in (mask, ~mask):
+        active_rows.copy_(current_mask)
+        if execution_mode == "graph":
+            graph.replay()
+        else:
+            weights, ids, _ = run()
+
+        skip = torch.arange(top_k) < torch.where(current_mask, skip_count, 0).unsqueeze(-1)
+        skip = torch.zeros_like(skip).scatter(-1, order, skip)
+        torch.testing.assert_close(weights.cpu(), ref_weights.masked_fill(skip, 0), atol=0, rtol=0)
+        torch.testing.assert_close(ids.cpu(), ref_ids.masked_fill(skip, padding_id), atol=0, rtol=0)
