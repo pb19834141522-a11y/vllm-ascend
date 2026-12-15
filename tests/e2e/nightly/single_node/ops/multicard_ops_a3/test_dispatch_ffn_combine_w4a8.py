@@ -319,10 +319,11 @@ class TestDispatchFFNCombine:
             parts = w.unbind() if per_expert else [w]
             original = [torch_npu.npu_format_cast(part.view(torch.int8).npu(), 29).view(torch.int32) for part in parts]
             packed = [prepack_w4a8_weight(part) for part in parts]
-            return original, packed, tensors(scale.view(torch.int32).long()), tensors(bias)
+            tiled = [prepack_w4a8_weight(part, tiled=True) for part in parts]
+            return original, packed, tiled, tensors(scale.view(torch.int32).long()), tensors(bias)
 
-        w1, packed1, scale1, bias1 = weights(k, 2 * intermediate)
-        w2, packed2, scale2, bias2 = weights(intermediate, k)
+        w1, packed1, tiled1, scale1, bias1 = weights(k, 2 * intermediate)
+        w2, packed2, tiled2, scale2, bias2 = weights(intermediate, k)
         kwargs = dict(
             x=x,
             expert_idx=expert_idx.npu(),
@@ -345,11 +346,17 @@ class TestDispatchFFNCombine:
             return out.cpu(), counts.cpu()
 
         ref, counts = run(w1, w2)
-        actual, packed_counts = run(packed1, packed2, prepacked_w4a8=True)
         assert torch.isfinite(ref).all() and ref.count_nonzero() > 0
         assert (counts == m).all()
-        torch.testing.assert_close(packed_counts, counts, rtol=0, atol=0)
-        torch.testing.assert_close(actual, ref, rtol=0, atol=0)
+        for first, second in ((packed1, packed2), (tiled1, tiled2)):
+            actual, packed_counts = run(first, second, prepacked_w4a8=True)
+            torch.testing.assert_close(packed_counts, counts, rtol=0, atol=0)
+            torch.testing.assert_close(actual, ref, rtol=0, atol=0)
+
+        with pytest.raises(RuntimeError, match="matching panel layout"):
+            run(tiled1, packed2, prepacked_w4a8=True)
+        with pytest.raises(RuntimeError, match="prepacked_w4a8=True"):
+            run(tiled1, tiled2)
 
         # Same logical shape, wrong physical layout. Reject before enqueueing MC2.
         wrong = torch_npu.npu_format_cast(torch.zeros(packed1[0].shape, dtype=torch.int32).npu(), 29)

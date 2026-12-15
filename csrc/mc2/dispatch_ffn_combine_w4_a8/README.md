@@ -12,10 +12,10 @@ Start with dense CPU INT32 tensors. Each word contains eight signed INT4
 values along the last dimension, starting with the low nibble. For hidden
 size H and intermediate size I the shapes are as follows.
 
-| Matrix | Original | Prepacked |
-| --- | --- | --- |
-| Gate and up | [E, H, 2I / 8] | [E, 2I, H / 8] |
-| Down | [E, I, H / 8] | [E, H, I / 8] |
+| Matrix | Original | Prepacked | Prepacked with `tiled=True` |
+| --- | --- | --- | --- |
+| Gate and up | [E, H, 2I / 8] | [E, 2I, H / 8] | [E, 2I / 256, 256, H / 8] |
+| Down | [E, I, H / 8] | [E, H, I / 8] | [E, H / 256, 256, I / 8] |
 
 Use positive multiples of 256 for H and I. A list of individual experts
 uses the same shapes without the leading E. The helper rearranges nibbles
@@ -31,8 +31,8 @@ import torch_npu
 from vllm_ascend.ops.fused_moe.w4a8_prepack import prepack_w4a8_weight
 
 torch_npu.npu.config.allow_internal_format = True
-w1 = prepack_w4a8_weight(w1_cpu)
-w2 = prepack_w4a8_weight(w2_cpu)
+w1 = prepack_w4a8_weight(w1_cpu, tiled=True)
+w2 = prepack_w4a8_weight(w2_cpu, tiled=True)
 
 # Reuse these tensors on each invocation. Supply the usual inputs, scales,
 # biases, process group and output buffers in op_kwargs.
@@ -41,10 +41,19 @@ torch.ops._C_ascend.dispatch_ffn_combine(
 )
 ```
 
+Use the same setting for both projections. The default `tiled=False`
+keeps one NZ matrix per expert. With `tiled=True`, each group of 256
+output columns occupies its own NZ matrix. The extra dimension selects
+the matching tiling key. The operator loads each full 1024 by 256 INT4
+tile with a single contiguous 128 KiB transfer to L1. For the down
+projection with K = 2304, the last 256 rows occupy 32 KiB. No padding
+or second copy of the weights is needed during inference. Both
+prepacked formats keep the same L1 to L0B path and cache policy.
+
 This option applies only to direct calls of the fused W4A8 operator.
 Other backends and the standard model loader continue to expect the original
 weights. A caller that switches backends must manage the layouts separately.
-Benchmark both layouts with the intended routing distribution. Less MTE1
+Benchmark the layouts with the intended routing distribution. Less MTE1
 activity may have little effect on latency when other stages dominate.
 
 ## Validation
