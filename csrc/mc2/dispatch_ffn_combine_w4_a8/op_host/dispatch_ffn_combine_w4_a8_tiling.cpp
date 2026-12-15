@@ -95,9 +95,15 @@ static ge::graphStatus DispatchFFNCombineW4A8CheckShapeAndSetTiling(gert::Tiling
     auto wDataType = wTensor->GetDataType();
     uint32_t wTensorDims = wTensor->GetOriginShape().GetDimNum();
     uint32_t N = wTensor->GetStorageShape().GetDim(wTensorDims - 1);
-    if(ge::DT_INT32 == wDataType)
-    {
-        N = N * 8;
+    if (info.isTransposeB) {
+        // Prepacked INT4 weights have shape [..., N, K / 8] before NZ conversion.
+        OP_TILING_CHECK(wTensorDims < 2 || wDataType != ge::DT_INT32 || !info.isWeightNz ||
+                        wTensor->GetStorageShape().GetDim(wTensorDims - 1) * 8 != K,
+                        OP_LOGE(context->GetNodeName(), "Invalid prepacked W4A8 weight"),
+                        return ge::GRAPH_FAILED);
+        N = wTensor->GetStorageShape().GetDim(wTensorDims - 2);
+    } else if (wDataType == ge::DT_INT32) {
+        N *= 8;
     }
 
     uint32_t topK = expertIdxTensor->GetStorageShape().GetDim(1);

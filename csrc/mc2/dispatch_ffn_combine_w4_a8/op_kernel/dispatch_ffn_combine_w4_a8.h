@@ -198,7 +198,7 @@ __aicore__ inline void DispatchFFNCombineW4A8<TemplateMMA2ACFunc>::Process()
     using LayoutA = layout::RowMajor;
     using LayoutB = typename std::conditional<
         Nz_,
-        layout::zN,
+        std::conditional_t<TB_, layout::nZ, layout::zN>,
         typename std::conditional<TB_, layout::ColumnMajor, layout::RowMajor>::type
     >::type;
 
