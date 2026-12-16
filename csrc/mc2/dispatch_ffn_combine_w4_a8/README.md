@@ -50,9 +50,15 @@ projection with K = 2304, the last 256 rows occupy 32 KiB. No padding
 or second copy of the weights is needed during inference. Both
 prepacked formats keep the same L1 to L0B path and cache policy.
 
-This option applies only to direct calls of the fused W4A8 operator.
-Other backends and the standard model loader continue to expect the original
-weights. A caller that switches backends must manage the layouts separately.
+For model inference, set `enable_fused_mc2` to `1` and
+`enable_w4a8_weight_prepack` to `true` in `--additional-config`.
+The loader converts the target's W4A8 routed experts once, before NZ
+conversion and graph capture. This choice applies to prefill and decode.
+Start a fresh process with the flag omitted or false for the stock layout.
+Static expert parallelism (2 to 32 ranks) on A3 is required. LoRA, expert
+offload, EPLB and MegaMoE are incompatible. Shared experts and draft weights
+keep their original layouts.
+See the [TP8 decode benchmark](../../../benchmarks/w4a8_decode/README.md).
 Benchmark the layouts with the intended routing distribution. Less MTE1
 activity may have little effect on latency when other stages dominate.
 
