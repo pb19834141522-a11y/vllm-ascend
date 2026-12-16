@@ -123,7 +123,7 @@ def run(args, inputs, config):
 
     panel = args.layout == "panel"
     llm = LLM(model=str(args.model), **config)
-    params = SamplingParams(temperature=0, seed=42, max_tokens=1152, ignore_eos=True, detokenize=False)
+    params = SamplingParams(temperature=0, seed=42, max_tokens=args.output_tokens, ignore_eos=True, detokenize=False)
     probe = llm.generate(inputs[:4], SamplingParams(temperature=0, seed=42, max_tokens=32, ignore_eos=True))
     (args.out / "probe.json").write_text(json.dumps([list(row.outputs[0].token_ids) for row in probe]))
     for profile in (False, True):
@@ -161,22 +161,27 @@ def main():
     parser.add_argument("--layout", choices=("stock", "panel"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument(
+        "--output-tokens", type=int, default=1536, help="Fixed length including headroom for late arrivals"
+    )
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.model = args.model.resolve()
-    if args.repeat < 1 or not (args.model / "config.json").is_file():
-        parser.error("Check --model and --repeat")
+    if args.repeat < 1 or args.output_tokens < 1048 or not (args.model / "config.json").is_file():
+        parser.error("Check --model, --repeat and --output-tokens (at least 131 rounds of 8)")
     inputs = prompts(args.pool)
     config = model_args(args.layout == "panel")
     manifest = dict(
         model=str(args.model),
         config=config,
         repeat=args.repeat,
+        output_tokens=args.output_tokens,
         prompts=[hashlib.sha256(t.encode()).hexdigest() for t in inputs],
     )
     if not args.execute:
-        print(json.dumps(dict(config=config, prompts=len(inputs), first_hash=manifest["prompts"][0]), indent=2))
+        plan = dict(manifest, prompts=len(inputs), first_hash=manifest["prompts"][0])
+        print(json.dumps(plan, indent=2))
         return
     args.out.mkdir(parents=True)
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2))

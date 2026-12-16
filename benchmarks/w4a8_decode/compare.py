@@ -63,7 +63,7 @@ def main():
         for mode in ["profile", *(f"time{i}" for i in range(a["repeat"]))]:
             rel = Path(mode) / f"c{size}/output_ids.npy"
             x, y = np.load(stock / rel), np.load(panel / rel)
-            if x.shape != (size, 1152) or y.shape != x.shape:
+            if x.shape != (size, a.get("output_tokens", 1152)) or y.shape != x.shape:
                 raise ValueError(f"Unexpected output shape for {rel}")
             changes[mode] = int(np.any(x != y, axis=1).sum())
         report["sizes"][size] = {
